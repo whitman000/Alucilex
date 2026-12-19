@@ -5,7 +5,10 @@ const {
     default: makeWASocket,
     useMultiFileAuthState,
     DisconnectReason,
-    downloadMediaMessage
+    downloadMediaMessage,
+    fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
+    Browsers
 } = require('@whiskeysockets/baileys');
 
 const {
@@ -442,12 +445,50 @@ async function crearSesionBaileys(sessionId, generacion) {
         qr: null
     });
 
-    const sock = makeWASocket({
+let version;
+    try {
+        if (typeof fetchLatestWaWebVersion === 'function') {
+            const latestWa = await fetchLatestWaWebVersion();
+            if (latestWa && Array.isArray(latestWa.version) && !latestWa.error) {
+                version = latestWa.version;
+            }
+        }
+    } catch (error) {
+        console.error('[CAJ BAILEYS] Error consultando version WA Web:', error.message);
+    }
+
+    if (!version) {
+        try {
+            if (typeof fetchLatestBaileysVersion === 'function') {
+                const latestBaileys = await fetchLatestBaileysVersion();
+                if (latestBaileys && Array.isArray(latestBaileys.version)) {
+                    version = latestBaileys.version;
+                }
+            }
+        } catch (error) {
+            console.error('[CAJ BAILEYS] Error consultando version Baileys:', error.message);
+        }
+    }
+
+    if (version) {
+        console.log('[CAJ BAILEYS] Version WA Web aplicada:', version.join('.'));
+    }
+
+    const opcionesSocket = {
         auth: state,
-        printQRInTerminal: false,
         logger: pino({ level: 'silent' }),
         syncFullHistory: false
-    });
+    };
+
+    if (version) {
+        opcionesSocket.version = version;
+    }
+
+    if (Browsers && typeof Browsers.ubuntu === 'function') {
+        opcionesSocket.browser = Browsers.ubuntu('Chrome');
+    }
+
+    const sock = makeWASocket(opcionesSocket);
 
     function vigente() {
         return (
@@ -561,6 +602,16 @@ async function crearSesionBaileys(sessionId, generacion) {
                 await persistencia.revocar(sessionId).catch(error => {
                     console.error('[CAJ RESPALDO] No se pudo revocar:', error.message);
                 });
+                try {
+                    if (fs.existsSync(folder)) {
+                        fs.rmSync(folder, {
+                            recursive: true,
+                            force: true
+                        });
+                    }
+                } catch (error) {
+                    console.error('[CAJ BAILEYS] Error limpiando credenciales tras 401:', error.message);
+                }
                 estados.set(sessionId, {
                     estado: 'desconectado',
                     qr: null
