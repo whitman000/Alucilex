@@ -115,15 +115,24 @@ function restaurar(paquete, carpetaDestino, clave) {
     const preparados = [];
 
     for (const [nombre, base64] of entradas) {
+        if (
+            typeof nombre !== 'string' ||
+            nombre.includes('\\') ||
+            nombre.includes('\0')
+        ) {
+            throw new Error('Ruta de archivo invalida');
+        }
+
         const segmentos = nombre.split('/');
 
         if (
             segmentos.length === 0 ||
             segmentos.some(s =>
                 !s ||
+                s.length > 255 ||
                 s === '.' ||
                 s === '..' ||
-                !/^[a-zA-Z0-9_.-]+$/.test(s)
+                !/^[a-zA-Z0-9_.:=@+-]+$/.test(s)
             )
         ) {
             throw new Error('Ruta de archivo invalida');
@@ -148,14 +157,19 @@ function restaurar(paquete, carpetaDestino, clave) {
         throw new Error('Respaldo sin credenciales');
     }
 
+    const baseResuelta = path.resolve(carpetaDestino);
     fs.mkdirSync(carpetaDestino, { recursive: false });
 
     try {
         for (const archivo of preparados) {
-            const destino = path.join(
+            const destino = path.resolve(
                 carpetaDestino,
                 ...archivo.segmentos
             );
+
+            if (!destino.startsWith(baseResuelta + path.sep)) {
+                throw new Error('Ruta de archivo invalida');
+            }
 
             fs.mkdirSync(path.dirname(destino), {
                 recursive: true
