@@ -766,6 +766,50 @@ let version;
             }
             control.conectar(true);
 
+            try {
+                const { db } = require('./firebase_caj');
+                if (db) {
+                    const snapChats = await db
+                        .collection('conversaciones_whatsapp_caj')
+                        .where('sessionId', '==', sessionId)
+                        .get();
+
+                    let restaurados = 0;
+                    for (const docChat of snapChats.docs) {
+                        const datosChat = docChat.data() || {};
+                        const jidChat = typeof datosChat.jid === 'string'
+                            ? datosChat.jid.trim()
+                            : '';
+                        const autorizado =
+                            datosChat.ia_habilitada === true ||
+                            (
+                                datosChat.ia_habilitada !== false &&
+                                typeof datosChat.expedienteId === 'string' &&
+                                datosChat.expedienteId.trim().length > 0
+                            );
+
+                        if (
+                            /^\d+@(lid|s\.whatsapp\.net)$/.test(jidChat) &&
+                            autorizado
+                        ) {
+                            await control.asignarEnLista(jidChat, true);
+                            restaurados++;
+                        }
+                    }
+
+                    if (restaurados > 0) {
+                        console.log(
+                            `[CAJ ETIQUETA] Permisos IA restaurados desde Firestore (${sessionId}): ${restaurados}`
+                        );
+                    }
+                }
+            } catch (error) {
+                console.warn(
+                    '[CAJ ETIQUETA] No se pudieron restaurar permisos IA desde Firestore:',
+                    error.message
+                );
+            }
+
             estados.set(sessionId, {
                 estado: 'conectado',
                 qr: null
@@ -910,8 +954,34 @@ let version;
 
             if (!vigente()) return;
 
+            if (tipoAccion === 'remove' && !control.permitido(chatId)) {
+                await control.asignarEnLista(chatId, false);
+            }
+
+            const iaHabilitadaActual = control.permitido(chatId);
+
+            try {
+                const { db } = require('./firebase_caj');
+                if (db && /^\d+@(lid|s\.whatsapp\.net)$/.test(chatId)) {
+                    await db
+                        .collection('conversaciones_whatsapp_caj')
+                        .doc(`${sessionId}_${chatId}`)
+                        .set({
+                            jid: chatId,
+                            sessionId,
+                            ia_habilitada: iaHabilitadaActual,
+                            actualizadoEn: new Date()
+                        }, { merge: true });
+                }
+            } catch (error) {
+                console.warn(
+                    '[CAJ ETIQUETA] No se pudo persistir permiso IA en Firestore:',
+                    error.message
+                );
+            }
+
             console.log(
-                `[CAJ ETIQUETA] Chat: ${chatId} | IA: ${control.permitido(chatId)}`
+                `[CAJ ETIQUETA] Chat: ${chatId} | IA: ${iaHabilitadaActual}`
             );
 
             if (
@@ -1526,11 +1596,15 @@ async function activarIAEnChat(
     sessionId,
     numero,
     activar = true,
-    dispararSaludo = false
+    dispararSaludo = false,
+    soloSiHayPendiente = false
 ) {
     const control = obtenerOCrearControl(sessionId);
 
-    const jid = formatearJid(numero);
+    const valorTexto = String(numero || '').trim();
+    const jid = /^\d+@(lid|s\.whatsapp\.net)$/.test(valorTexto)
+        ? valorTexto
+        : formatearJid(valorTexto);
 
     if (!jid) {
         throw new Error(
@@ -1555,7 +1629,7 @@ async function activarIAEnChat(
             ultimosMensajesCliente.delete(jid);
 
             await control.recibir(pendiente);
-        } else {
+        } else if (!soloSiHayPendiente) {
             await control.recibir({
                 jid,
                 id: `lista_caj_${Date.now()}`,

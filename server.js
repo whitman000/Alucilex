@@ -1213,20 +1213,53 @@ app.post('/api/caj/whatsapp/ia/control', async (req, res) => {
             });
         }
 
-        const jid = vinculadas[0].data().jid;
+        const datosConversacion = vinculadas[0].data() || {};
+        const jid = datosConversacion.jid;
         const control = obtenerOCrearControl(sessionId);
+        const whatsappCaj = require('./whatsapp_caj');
+
+        if (
+            !control.permitido(jid) &&
+            (
+                accion === 'continuar' ||
+                datosConversacion.ia_habilitada !== false
+            )
+        ) {
+            await control.asignarEnLista(jid, true);
+        }
 
         if (!control.permitido(jid)) {
+            const estadoSesion = whatsappCaj.obtenerEstadoSesion(sessionId);
             return res.status(409).json({
                 ok: false,
-                error: 'La conversacion no esta habilitada en esta sesion'
+                error: estadoSesion?.estado !== 'conectado'
+                    ? 'La sesion de WhatsApp no esta conectada en este momento'
+                    : 'La conversacion no esta habilitada en esta sesion'
             });
         }
 
         if (accion === 'pausar') {
             await control.pausarManual(jid);
         } else {
+            await vinculadas[0].ref.set({
+                ia_habilitada: true,
+                actualizadoEn: new Date()
+            }, { merge: true });
+
             await control.reactivar(jid);
+
+            await whatsappCaj.activarIAEnChat(
+                sessionId,
+                jid,
+                true,
+                true,
+                true
+            ).catch(errorPendiente => {
+                console.error(
+                    '[CAJ CONTROL IA] Error despachando mensaje pendiente:',
+                    errorPendiente.message
+                );
+            });
         }
 
         return res.json({
