@@ -37,7 +37,8 @@ const {
     desconectarSesion,
     enviarMensaje,
     activarIAEnChat,
-    obtenerOCrearControl
+    obtenerOCrearControl,
+    detenerTodasLasSesiones
 } = require('./whatsapp_caj');
 
 // Importar los bancos estáticos de Alucilex
@@ -1217,55 +1218,66 @@ app.post('/api/caj/whatsapp/ia/control', async (req, res) => {
         const jid = datosConversacion.jid;
         const control = obtenerOCrearControl(sessionId);
         const whatsappCaj = require('./whatsapp_caj');
+        const estadoSesion = whatsappCaj.obtenerEstadoSesion(sessionId);
+        const conectado = estadoSesion?.estado === 'conectado';
 
-        if (
-            !control.permitido(jid) &&
-            (
-                accion === 'continuar' ||
-                datosConversacion.ia_habilitada !== false
-            )
-        ) {
-            await control.asignarEnLista(jid, true);
-        }
-
-        if (!control.permitido(jid)) {
-            const estadoSesion = whatsappCaj.obtenerEstadoSesion(sessionId);
-            return res.status(409).json({
-                ok: false,
-                error: estadoSesion?.estado !== 'conectado'
-                    ? 'La sesion de WhatsApp no esta conectada en este momento'
-                    : 'La conversacion no esta habilitada en esta sesion'
+        // CAJ_CONTROL_IA_PERSISTENTE_V2
+        // La orden se guarda en Firestore (conversacion + expediente)
+        // aunque WhatsApp este reconectando. Con conexion activa se
+        // aplica ademas en RAM y se despacha el mensaje pendiente.
+        if (accion === 'continuar') {
+            await control.guardarControlIA(jid, {
+                pausado: false,
+                ia_habilitada: true
             });
-        }
 
-        if (accion === 'pausar') {
-            await control.pausarManual(jid);
+            control.aplicarControlIA(jid, 'continuar');
+
+            if (conectado && control.permitido(jid)) {
+                await control.reactivar(jid).catch(errorReactivar => {
+                    console.error(
+                        '[CAJ CONTROL IA] No se pudo reactivar en RAM:',
+                        errorReactivar.message
+                    );
+                });
+
+                await whatsappCaj.activarIAEnChat(
+                    sessionId,
+                    jid,
+                    true,
+                    true,
+                    true
+                ).catch(errorPendiente => {
+                    console.error(
+                        '[CAJ CONTROL IA] Error despachando mensaje pendiente:',
+                        errorPendiente.message
+                    );
+                });
+            }
         } else {
-            await vinculadas[0].ref.set({
-                ia_habilitada: true,
-                actualizadoEn: new Date()
-            }, { merge: true });
+            await control.guardarControlIA(jid, { pausado: true });
 
-            await control.reactivar(jid);
+            control.aplicarControlIA(jid, 'pausar');
 
-            await whatsappCaj.activarIAEnChat(
-                sessionId,
-                jid,
-                true,
-                true,
-                true
-            ).catch(errorPendiente => {
-                console.error(
-                    '[CAJ CONTROL IA] Error despachando mensaje pendiente:',
-                    errorPendiente.message
-                );
-            });
+            if (conectado && control.permitido(jid)) {
+                await control.pausarManual(jid).catch(errorPausar => {
+                    console.error(
+                        '[CAJ CONTROL IA] No se pudo pausar en RAM:',
+                        errorPausar.message
+                    );
+                });
+            }
         }
+
+        const aviso = conectado
+            ? null
+            : 'Orden guardada; WhatsApp se esta reconectando y la IA la aplicara al recuperar la conexion';
 
         return res.json({
             ok: true,
             accion,
             pausado: accion === 'pausar',
+            ...(aviso ? { aviso } : {}),
             mensaje: accion === 'pausar'
                 ? 'IA pausada por el asesor'
                 : 'IA autorizada para continuar al recibir un mensaje del cliente'
@@ -1288,7 +1300,7 @@ Sentry.setupExpressErrorHandler(app);
 
 const PORT = process.env.PORT || 3001;
 
-app.listen(PORT, () => {
+const servidorHttp = app.listen(PORT, () => {
     console.log(`Servidor ALUCILEX Blindado y Sincronizado en puerto ${PORT}`);
 
     (async () => {
@@ -1339,10 +1351,18 @@ app.listen(PORT, () => {
 
                 if (!fs.existsSync(archivoCredenciales) &&
                     process.env.ALUCILEX_WHATSAPP_PERSISTENCIA === '1') {
-                    const { obtenerEstadoRespaldo } = require('./storage_sesiones_caj');
-                    const estadoRespaldo = await obtenerEstadoRespaldo(sessionId);
-                    if (estadoRespaldo?.revocado === true || !estadoRespaldo?.version) {
-                        console.log(`[CAJ WHATSAPP] Sin respaldo recuperable: ${sessionId}`);
+                    try {
+                        const { obtenerEstadoRespaldo } = require('./storage_sesiones_caj');
+                        const estadoRespaldo = await obtenerEstadoRespaldo(sessionId);
+                        if (estadoRespaldo?.revocado === true || !estadoRespaldo?.version) {
+                            console.log(`[CAJ WHATSAPP] Sin respaldo recuperable: ${sessionId}`);
+                            continue;
+                        }
+                    } catch (errorRespaldo) {
+                        console.error(
+                            `[CAJ WHATSAPP] No se pudo consultar respaldo de ${sessionId}:`,
+                            errorRespaldo.message
+                        );
                         continue;
                     }
                 }
@@ -1359,7 +1379,13 @@ app.listen(PORT, () => {
                         `[CAJ WHATSAPP] Recuperando sesion: ${perfil.nombre || sessionId}`
                     );
 
-                    await iniciarSesion(sessionId, true);
+                    const sesionIniciada = await iniciarSesion(sessionId, true);
+
+                    if (!sesionIniciada) {
+                        console.warn(
+                            `[CAJ WHATSAPP] Sesion ${sessionId} en espera de reintento automatico`
+                        );
+                    }
 
                 } catch (error) {
                     console.error(
@@ -1377,4 +1403,80 @@ app.listen(PORT, () => {
             );
         }
     })();
+});
+
+// ============================================================
+// CAJ_APAGADO_ORDENADO_V1
+// Libera el lease de Firestore y cierra sockets al recibir
+// SIGTERM/SIGINT (Render) para evitar bloqueos al desplegar.
+// ============================================================
+
+let apagadoEnCurso = false;
+
+async function apagarServidor(senal) {
+    if (apagadoEnCurso) return;
+    apagadoEnCurso = true;
+
+    console.log(
+        `[CAJ APAGADO] Senal ${senal} recibida; cerrando servidor y liberando sesiones...`
+    );
+
+    const salidaSeguridad = setTimeout(() => {
+        console.error(
+            '[CAJ APAGADO] Tiempo de seguridad de 8s agotado; forzando salida'
+        );
+        process.exit(0);
+    }, 8000);
+
+    try {
+        await new Promise(resolve => {
+            let finalizado = false;
+            const finalizar = () => {
+                if (finalizado) return;
+                finalizado = true;
+                resolve();
+            };
+
+            servidorHttp.close(finalizar);
+            const respaldoCierre = setTimeout(finalizar, 2000);
+            respaldoCierre.unref?.();
+        });
+    } catch (error) {
+        console.error(
+            '[CAJ APAGADO] Error cerrando servidor HTTP:',
+            error.message
+        );
+    }
+
+    try {
+        await detenerTodasLasSesiones();
+    } catch (error) {
+        console.error(
+            '[CAJ APAGADO] Error liberando sesiones WhatsApp:',
+            error.message
+        );
+    }
+
+    clearTimeout(salidaSeguridad);
+    console.log('[CAJ APAGADO] Cierre completado');
+    process.exit(0);
+}
+
+process.on('SIGTERM', () => {
+    apagarServidor('SIGTERM');
+});
+
+process.on('SIGINT', () => {
+    apagarServidor('SIGINT');
+});
+
+process.on('unhandledRejection', error => {
+    console.error(
+        '[CAJ] Promesa rechazada sin manejar:',
+        error?.message || error
+    );
+
+    try {
+        Sentry.captureException(error);
+    } catch (_) {}
 });

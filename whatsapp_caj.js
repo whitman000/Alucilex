@@ -25,7 +25,8 @@ const persistencia = require('./gestor_persistencia_caj');
 
 const {
     crearControlConversaciones,
-    ETIQUETAS_CAJ
+    ETIQUETAS_CAJ,
+    evaluarAccesoPorEtiquetas
 } = require('./control_conversaciones_caj');
 
 const {
@@ -56,6 +57,8 @@ const controles = new Map();
 
 const iniciosPendientes = new Map();
 const reconexionesPendientes = new Map();
+const reintentosBloqueo = new Map();
+const restauracionesPermisos = new Map();
 const desconexionesPendientes = new Map();
 const sesionesDetenidas = new Set();
 const generaciones = new Map();
@@ -72,6 +75,7 @@ const ultimosMensajesCliente = new Map();
 const MAX_CONFLICTOS = 5;
 const DEMORA_NORMAL = 10000;
 const DEMORA_CONFLICTO = 30000;
+const DEMORAS_BLOQUEO = [15000, 30000, 45000, 60000];
 
 const authDir = path.join(__dirname, 'auth_caj');
 
@@ -103,6 +107,49 @@ function cancelarReconexiones(sessionId) {
     reconexionesPendientes.delete(sessionId);
 }
 
+// CAJ_REINTENTO_LEASE_V1
+// Reintento controlado cuando la exclusividad en Firestore
+// esta retenida por otra instancia (p. ej. durante un despliegue).
+function cancelarReintentoBloqueo(sessionId) {
+    const temporizador = reintentosBloqueo.get(sessionId);
+
+    if (temporizador) {
+        clearTimeout(temporizador);
+    }
+
+    reintentosBloqueo.delete(sessionId);
+}
+
+function programarReintentoBloqueo(sessionId, intento = 0) {
+    if (sesionesDetenidas.has(sessionId)) return;
+    if (reintentosBloqueo.has(sessionId)) return;
+
+    const demora = DEMORAS_BLOQUEO[
+        Math.min(intento, DEMORAS_BLOQUEO.length - 1)
+    ];
+
+    const temporizador = setTimeout(() => {
+        reintentosBloqueo.delete(sessionId);
+
+        if (sesionesDetenidas.has(sessionId) || sesiones.has(sessionId)) {
+            return;
+        }
+
+        iniciarSesion(sessionId, true, intento + 1).catch(error => {
+            console.error(
+                `[CAJ BAILEYS] Error reintentando sesion bloqueada ${sessionId}:`,
+                error.message
+            );
+        });
+    }, demora);
+
+    reintentosBloqueo.set(sessionId, temporizador);
+
+    console.log(
+        `[CAJ WHATSAPP] Reintento de sesion ${sessionId} programado en ${Math.round(demora / 1000)}s (intento ${intento + 1})`
+    );
+}
+
 function registrarIdMensajeBot(id) {
     if (!id) return;
 
@@ -131,11 +178,15 @@ function formatearJid(numeroOJid) {
 // ETIQUETAS DE WHATSAPP BUSINESS
 // ============================================================
 
+// CAJ_ETIQUETAS_DENTRO_SESION_V1
+// Los nombres de etiquetas viven dentro de la carpeta de sesion
+// para viajar en el respaldo cifrado. Se mantiene lectura de la ruta anterior.
 function rutaEtiquetasSesion(sessionId) {
-    return path.join(
-        authDir,
-        `etiquetas_${sessionId}.json`
-    );
+    return path.join(authDir, sessionId, 'etiquetas.json');
+}
+
+function rutaEtiquetasAnterior(sessionId) {
+    return path.join(authDir, `etiquetas_${sessionId}.json`);
 }
 
 function cargarEtiquetasGuardadas(sessionId) {
@@ -145,6 +196,14 @@ function cargarEtiquetasGuardadas(sessionId) {
         if (fs.existsSync(archivo)) {
             return JSON.parse(
                 fs.readFileSync(archivo, 'utf8')
+            );
+        }
+
+        const anterior = rutaEtiquetasAnterior(sessionId);
+
+        if (fs.existsSync(anterior)) {
+            return JSON.parse(
+                fs.readFileSync(anterior, 'utf8')
             );
         }
     } catch (error) {
@@ -161,6 +220,8 @@ function guardarEtiquetasSesion(sessionId, listaEtiquetas) {
     try {
         const archivo = rutaEtiquetasSesion(sessionId);
 
+        fs.mkdirSync(path.dirname(archivo), { recursive: true });
+
         fs.writeFileSync(
             archivo,
             JSON.stringify(listaEtiquetas, null, 2),
@@ -169,6 +230,30 @@ function guardarEtiquetasSesion(sessionId, listaEtiquetas) {
     } catch (error) {
         console.warn(
             '[CAJ] Error guardando etiquetas:',
+            error.message
+        );
+    }
+}
+
+// CAJ_PERMISO_IA_FIRESTORE_V1
+async function persistirPermisoIAFirestore(sessionId, chatId, iaHabilitada) {
+    try {
+        const { db } = require('./firebase_caj');
+
+        if (db && /^\d+@(lid|s\.whatsapp\.net)$/.test(chatId)) {
+            await db
+                .collection('conversaciones_whatsapp_caj')
+                .doc(`${sessionId}_${chatId}`)
+                .set({
+                    jid: chatId,
+                    sessionId,
+                    ia_habilitada: Boolean(iaHabilitada),
+                    actualizadoEn: new Date()
+                }, { merge: true });
+        }
+    } catch (error) {
+        console.warn(
+            '[CAJ ETIQUETA] No se pudo persistir permiso IA en Firestore:',
             error.message
         );
     }
@@ -348,7 +433,8 @@ function obtenerOCrearControl(sessionId) {
 
 async function iniciarSesion(
     sessionId,
-    automatico = false
+    automatico = false,
+    intentoBloqueo = 0
 ) {
     if (desconexionesPendientes.has(sessionId)) {
         throw new Error(
@@ -378,6 +464,7 @@ async function iniciarSesion(
     }
 
     cancelarReconexiones(sessionId);
+    cancelarReintentoBloqueo(sessionId);
 
     const generacion = generacionActual(sessionId);
 
@@ -386,6 +473,7 @@ async function iniciarSesion(
         const autorizado = await persistencia.iniciar(sessionId, folder, async (error) => {
             sesionesDetenidas.add(sessionId);
             cancelarReconexiones(sessionId);
+            cancelarReintentoBloqueo(sessionId);
             incrementarGeneracion(sessionId);
             const sock = sesiones.get(sessionId);
             sesiones.delete(sessionId);
@@ -396,6 +484,12 @@ async function iniciarSesion(
         });
         if (!autorizado) {
             estados.set(sessionId, { estado: 'bloqueado', qr: null });
+            console.warn(
+                `[CAJ WHATSAPP] Sesion ${sessionId} bloqueada: exclusividad retenida en Firestore`
+            );
+            if (automatico) {
+                programarReintentoBloqueo(sessionId, intentoBloqueo);
+            }
             return null;
         }
         try { return await crearSesionBaileys(sessionId, generacion); }
@@ -621,6 +715,7 @@ let version;
                 sesionesDetenidas.add(sessionId);
                 vinculacionesPendientes.delete(sessionId);
                 cancelarReconexiones(sessionId);
+                cancelarReintentoBloqueo(sessionId);
                 await persistencia.revocar(sessionId).catch(error => {
                     console.error('[CAJ RESPALDO] No se pudo revocar:', error.message);
                 });
@@ -765,55 +860,105 @@ let version;
                 programarRespaldo(esNuevaVinculacion ? 10000 : 60000, 3);
             }
             control.conectar(true);
+            estados.set(sessionId, {
+                estado: 'conectado',
+                qr: null
+            });
 
-            try {
-                const { db } = require('./firebase_caj');
-                if (db) {
+            // CAJ_RESTAURACION_PERMISOS_IA_V2
+            // La restauracion se registra como tarea para que los eventos
+            // labels.association esperen a que termine y no compitan por
+            // el mismo permiso en Firestore.
+            const tareaRestauracion = (async () => {
+                try {
+                    const { db } = require('./firebase_caj');
+
+                    if (!db) {
+                        console.log(
+                            `[CAJ ETIQUETA] Sin Firestore disponible; permisos IA no restaurados (${sessionId})`
+                        );
+                        return 0;
+                    }
+
                     const snapChats = await db
                         .collection('conversaciones_whatsapp_caj')
                         .where('sessionId', '==', sessionId)
                         .get();
 
+                    if (!vigente()) return 0;
+
                     let restaurados = 0;
+                    let bloqueados = 0;
+
                     for (const docChat of snapChats.docs) {
+                        if (!vigente()) return restaurados;
+
                         const datosChat = docChat.data() || {};
                         const jidChat = typeof datosChat.jid === 'string'
                             ? datosChat.jid.trim()
                             : '';
+
+                        if (!/^\d+@(lid|s\.whatsapp\.net)$/.test(jidChat)) {
+                            continue;
+                        }
+
+                        // Una orden explicita del asesor (panel/etiqueta)
+                        // prevalece sobre la foto leida de Firestore.
+                        if (
+                            control.estadoChat(jidChat).origenLista ===
+                            'explicito'
+                        ) {
+                            continue;
+                        }
+
+                        if (datosChat.ia_habilitada === false) {
+                            await control.marcarBloqueoIA(jidChat, true);
+                            bloqueados++;
+                            continue;
+                        }
+
                         const autorizado =
                             datosChat.ia_habilitada === true ||
                             (
-                                datosChat.ia_habilitada !== false &&
                                 typeof datosChat.expedienteId === 'string' &&
                                 datosChat.expedienteId.trim().length > 0
                             );
 
-                        if (
-                            /^\d+@(lid|s\.whatsapp\.net)$/.test(jidChat) &&
-                            autorizado
-                        ) {
-                            await control.asignarEnLista(jidChat, true);
+                        if (autorizado) {
+                            await control.asignarEnLista(
+                                jidChat,
+                                true,
+                                'restauracion'
+                            );
                             restaurados++;
                         }
                     }
 
-                    if (restaurados > 0) {
-                        console.log(
-                            `[CAJ ETIQUETA] Permisos IA restaurados desde Firestore (${sessionId}): ${restaurados}`
-                        );
-                    }
+                    console.log(
+                        `[CAJ ETIQUETA] Permisos IA restaurados desde Firestore (${sessionId}): habilitados ${restaurados}, bloqueados ${bloqueados}`
+                    );
+
+                    return restaurados;
+                } catch (error) {
+                    console.warn(
+                        '[CAJ ETIQUETA] No se pudieron restaurar permisos IA desde Firestore:',
+                        error.message
+                    );
+                    return 0;
                 }
-            } catch (error) {
-                console.warn(
-                    '[CAJ ETIQUETA] No se pudieron restaurar permisos IA desde Firestore:',
-                    error.message
-                );
+            })();
+
+            restauracionesPermisos.set(sessionId, tareaRestauracion);
+
+            try {
+                await tareaRestauracion;
+            } finally {
+                if (restauracionesPermisos.get(sessionId) === tareaRestauracion) {
+                    restauracionesPermisos.delete(sessionId);
+                }
             }
 
-            estados.set(sessionId, {
-                estado: 'conectado',
-                qr: null
-            });
+            if (!vigente()) return;
 
             void Promise.resolve()
                 .then(async () => {
@@ -909,6 +1054,17 @@ let version;
         for (const evento of eventos) {
             if (!vigente()) return;
 
+            const restauracionPendiente =
+                restauracionesPermisos.get(sessionId);
+
+            if (restauracionPendiente) {
+                try {
+                    await restauracionPendiente;
+                } catch (_) {}
+
+                if (!vigente()) return;
+            }
+
             const association = evento?.association;
 
             if (
@@ -954,29 +1110,64 @@ let version;
 
             if (!vigente()) return;
 
-            if (tipoAccion === 'remove' && !control.permitido(chatId)) {
-                await control.asignarEnLista(chatId, false);
+            // CAJ_PERMISO_IA_POR_ETIQUETA_V2
+            // Persistir solo transiciones reales del permiso y nunca
+            // pisar una autorizacion explicita del asesor.
+            const estadoTrasEtiqueta = control.estadoChat(chatId);
+            const etiquetaAutoriza = evaluarAccesoPorEtiquetas(
+                estadoTrasEtiqueta.etiquetasNombres
+            ).permitirIA;
+
+            let iaHabilitadaActual = control.permitido(chatId);
+            let persistirPermiso = false;
+
+            if (tipoAccion === 'remove') {
+                const hayEtiquetasSinNombre =
+                    estadoTrasEtiqueta.etiquetasIds.some(
+                        (idEtiqueta, indice) =>
+                            String(estadoTrasEtiqueta.etiquetasNombres[indice]) ===
+                            String(idEtiqueta)
+                    );
+
+                if (!etiquetaAutoriza && hayEtiquetasSinNombre) {
+                    console.warn(
+                        '[CAJ ETIQUETA] Remove con etiquetas sin nombre cargado; no se modifica el permiso IA',
+                        { chatId }
+                    );
+                } else if (!etiquetaAutoriza) {
+                    if (
+                        estadoTrasEtiqueta.enListaAsesor &&
+                        estadoTrasEtiqueta.origenLista !== 'explicito'
+                    ) {
+                        await control.asignarEnLista(chatId, false);
+                    }
+
+                    const estadoFinal = control.estadoChat(chatId);
+                    const permisoExplicito =
+                        estadoFinal.enListaAsesor &&
+                        estadoFinal.origenLista === 'explicito';
+
+                    if (!permisoExplicito) {
+                        await control.marcarBloqueoIA(chatId, true);
+                        iaHabilitadaActual = false;
+                        persistirPermiso = true;
+                    } else {
+                        iaHabilitadaActual = control.permitido(chatId);
+                    }
+                }
+            } else if (tipoAccion === 'add') {
+                if (etiquetaAutoriza) {
+                    await control.marcarBloqueoIA(chatId, false);
+                    iaHabilitadaActual = control.permitido(chatId);
+                    persistirPermiso = true;
+                }
             }
 
-            const iaHabilitadaActual = control.permitido(chatId);
-
-            try {
-                const { db } = require('./firebase_caj');
-                if (db && /^\d+@(lid|s\.whatsapp\.net)$/.test(chatId)) {
-                    await db
-                        .collection('conversaciones_whatsapp_caj')
-                        .doc(`${sessionId}_${chatId}`)
-                        .set({
-                            jid: chatId,
-                            sessionId,
-                            ia_habilitada: iaHabilitadaActual,
-                            actualizadoEn: new Date()
-                        }, { merge: true });
-                }
-            } catch (error) {
-                console.warn(
-                    '[CAJ ETIQUETA] No se pudo persistir permiso IA en Firestore:',
-                    error.message
+            if (persistirPermiso) {
+                await persistirPermisoIAFirestore(
+                    sessionId,
+                    chatId,
+                    iaHabilitadaActual
                 );
             }
 
@@ -1467,6 +1658,7 @@ async function desconectarSesion(
     sesionesDetenidas.add(sessionId);
     incrementarGeneracion(sessionId);
     cancelarReconexiones(sessionId);
+    cancelarReintentoBloqueo(sessionId);
 
     const sock = sesiones.get(sessionId);
     sesiones.delete(sessionId);
@@ -1614,8 +1806,15 @@ async function activarIAEnChat(
 
     await control.asignarEnLista(
         jid,
-        activar
+        activar,
+        'explicito'
     );
+
+    // CAJ_PERMISO_IA_PERSISTENTE_V2
+    // La activacion/desactivacion explicita queda en RAM y Firestore.
+    await control.marcarBloqueoIA(jid, !activar);
+
+    await persistirPermisoIAFirestore(sessionId, jid, Boolean(activar));
 
     if (
         activar &&
@@ -1644,6 +1843,59 @@ async function activarIAEnChat(
 }
 
 // ============================================================
+// APAGADO ORDENADO
+// ============================================================
+
+// CAJ_APAGADO_ORDENADO_V1
+// Libera leases en Firestore y cierra sockets cuando Render
+// envia SIGTERM/SIGINT, evitando bloqueos de 90s al desplegar.
+async function detenerTodasLasSesiones() {
+    const ids = new Set([
+        ...sesiones.keys(),
+        ...iniciosPendientes.keys(),
+        ...reconexionesPendientes.keys(),
+        ...reintentosBloqueo.keys()
+    ]);
+
+    for (const sessionId of ids) {
+        sesionesDetenidas.add(sessionId);
+        incrementarGeneracion(sessionId);
+        cancelarReconexiones(sessionId);
+        cancelarReintentoBloqueo(sessionId);
+
+        const sock = sesiones.get(sessionId);
+        sesiones.delete(sessionId);
+
+        const control = controles.get(sessionId);
+
+        if (control) {
+            try {
+                control.conectar(false);
+            } catch (_) {}
+        }
+
+        const respaldoPendiente = respaldosPendientes.get(sessionId);
+        if (respaldoPendiente) clearTimeout(respaldoPendiente);
+        respaldosPendientes.delete(sessionId);
+
+        try {
+            sock?.ws?.close();
+        } catch (_) {}
+
+        try {
+            await persistencia.detener(sessionId);
+        } catch (error) {
+            console.error(
+                `[CAJ LEASE] No se pudo liberar ${sessionId} al apagar:`,
+                error.message
+            );
+        }
+    }
+
+    return ids.size;
+}
+
+// ============================================================
 // EXPORTACIONES UTILIZADAS POR SERVER.JS
 // ============================================================
 
@@ -1653,5 +1905,6 @@ module.exports = {
     desconectarSesion,
     enviarMensaje,
     activarIAEnChat,
-    obtenerOCrearControl
+    obtenerOCrearControl,
+    detenerTodasLasSesiones
 };

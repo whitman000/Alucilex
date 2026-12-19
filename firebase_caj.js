@@ -730,6 +730,9 @@ function crearRepositorioWhatsAppFirebase({ sessionId = 'coordinador_carlos', ob
                     ? ''
                     : normalizarTelefono(jid),
                 pausado: false,
+                // CAJ_PERMISO_IA_PERSISTENTE_V1
+                // null: sin valor explicito en Firestore; true/false: valor publicado.
+                ia_habilitada: null,
                 mensajesVistos: new Set(),
                 salidasPropias: new Set(),
                 historial: [],
@@ -760,6 +763,7 @@ const docSnap = await coleccionConversaciones.doc(idConversacion).get();
             if (docSnap.exists) {
                 const data = docSnap.data() || {};
                 if (typeof data.pausado === 'boolean') mem.pausado = data.pausado;
+                if (typeof data.ia_habilitada === 'boolean') mem.ia_habilitada = data.ia_habilitada;
 
                 // CAJ_ESTADO_ENTREVISTA_PERSISTENTE_V1
                 if (data.entrevista && typeof data.entrevista === 'object') {
@@ -883,6 +887,11 @@ const docSnap = await coleccionConversaciones.doc(idConversacion).get();
                 telefono: mem.telefono,
                 sessionId,
                 pausado: mem.pausado,
+                // CAJ_PRESERVAR_PERMISO_IA_V1
+                // Solo se escribe cuando hay un valor booleano conocido.
+                ...(typeof mem.ia_habilitada === 'boolean'
+                    ? { ia_habilitada: mem.ia_habilitada }
+                    : {}),
                 expedienteId: mem.expedienteId || null,
                 // CAJ_ESTADO_ENTREVISTA_PERSISTENTE_V1
                 entrevista: mem.entrevista,
@@ -895,6 +904,45 @@ const docSnap = await coleccionConversaciones.doc(idConversacion).get();
             console.warn(`⚠️ Advertencia guardando conversación ${jid}:`, err.message);
             if (exigirConfirmacion) throw err;
         }
+    }
+
+    // CAJ_ACTUALIZAR_CONTROL_IA_V1
+    // Actualiza pausado / ia_habilitada de la conversacion y
+    // sincroniza el expediente (casos_caj) en una sola operacion.
+    async function actualizarControlIA(jid, cambios = {}) {
+        const mem = await cargarDesdeFirestore(jid);
+
+        if (typeof cambios.pausado === 'boolean') {
+            mem.pausado = cambios.pausado;
+        }
+
+        if (typeof cambios.ia_habilitada === 'boolean') {
+            mem.ia_habilitada = cambios.ia_habilitada;
+        }
+
+        await persistirEnFirestore(jid, true);
+
+        if (mem.expedienteId && coleccionCasos) {
+            const iaHabilitada = mem.ia_habilitada !== false;
+            const pausado = mem.pausado === true;
+
+            await coleccionCasos.doc(mem.expedienteId).set({
+                ia_activa: iaHabilitada && !pausado,
+                estado_atencion: (pausado || !iaHabilitada)
+                    ? 'relevo_asesor_humano'
+                    : 'en_indagacion_ia',
+                actualizadoEn: new Date()
+            }, { merge: true }).catch(() => {});
+        }
+
+        return {
+            jid,
+            pausado: mem.pausado === true,
+            ia_habilitada: typeof mem.ia_habilitada === 'boolean'
+                ? mem.ia_habilitada
+                : null,
+            expedienteId: mem.expedienteId || null
+        };
     }
 
     return {
@@ -934,6 +982,8 @@ const docSnap = await coleccionConversaciones.doc(idConversacion).get();
                 }
             };
         },
+
+        actualizarControlIA,
 
         async pausar(jid, valor) {
             const mem = await cargarDesdeFirestore(jid);

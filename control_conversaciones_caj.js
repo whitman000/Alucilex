@@ -78,6 +78,8 @@ function crearControlConversaciones({
             chats.set(jid, {
                 etiquetas: new Set(),
                 enListaAsesor: false,
+                origenLista: null,
+                bloqueadoIA: false,
                 pausado: false,
                 revision: 0,
                 cola: Promise.resolve()
@@ -91,6 +93,8 @@ function crearControlConversaciones({
         if (!conectado) return false;
 
         const c = chat(jid);
+
+        if (c.bloqueadoIA) return false;
 
         if (c.enListaAsesor) return true;
 
@@ -170,15 +174,72 @@ function crearControlConversaciones({
         return Promise.resolve();
     }
 
-    function asignarEnLista(jid, habilitado = true) {
+    function asignarEnLista(jid, habilitado = true, origen = 'explicito') {
         const c = chat(jid);
 
         c.enListaAsesor = Boolean(habilitado);
+        c.origenLista = habilitado ? origen : null;
+
+        if (habilitado) {
+            c.bloqueadoIA = false;
+        }
+
         c.revision++;
 
         // Habilitar el chat no revoca una pausa del asesor.
         // Solo la orden CONTINUAR IA puede hacerlo.
         return Promise.resolve();
+    }
+
+    // CAJ_BLOQUEO_PERMISO_IA_V1
+    // El campo ia_habilitada=false de Firestore es autoritativo:
+    // bloquea incluso la autorizacion por nombre de etiqueta.
+    function marcarBloqueoIA(jid, bloqueado = true) {
+        const c = chat(jid);
+
+        c.bloqueadoIA = Boolean(bloqueado);
+
+        if (bloqueado) {
+            c.enListaAsesor = false;
+            c.origenLista = null;
+        }
+
+        c.revision++;
+
+        return Promise.resolve();
+    }
+
+    // CAJ_CONTROL_IA_SIN_CONEXION_V1
+    // Aplica la orden del asesor sobre la RAM sin exigir conexion.
+    // No reemplaza la persistencia: el llamador guarda en Firestore.
+    function aplicarControlIA(jid, accion) {
+        const c = chat(jid);
+
+        if (accion === 'continuar') {
+            c.bloqueadoIA = false;
+            c.enListaAsesor = true;
+            c.origenLista = 'explicito';
+            c.pausado = false;
+        } else if (accion === 'pausar') {
+            c.pausado = true;
+        } else if (accion === 'deshabilitar') {
+            c.bloqueadoIA = true;
+            c.enListaAsesor = false;
+            c.origenLista = null;
+        } else {
+            throw new Error('Accion de control IA no reconocida');
+        }
+
+        c.revision++;
+
+        return {
+            jid,
+            pausado: c.pausado,
+            enListaAsesor: c.enListaAsesor,
+            origenLista: c.origenLista,
+            bloqueadoIA: c.bloqueadoIA,
+            permitido: permitido(jid)
+        };
     }
 
     // CAJ_PAUSA_MANUAL_EXPLICITA_V1
@@ -586,11 +647,27 @@ function crearControlConversaciones({
     }
 
 
+    // CAJ_PERSISTENCIA_CONTROL_IA_V1
+    // Persiste pausado / ia_habilitada y el expediente en una
+    // sola operacion del repositorio, sin depender de la conexion.
+    async function guardarControlIA(jid, cambios = {}) {
+        if (!repo || typeof repo.actualizarControlIA !== 'function') {
+            throw new Error(
+                'El repositorio CAJ no permite actualizar el control de IA'
+            );
+        }
+
+        return encolar(jid, () => repo.actualizarControlIA(jid, cambios));
+    }
+
     return {
         recibir,
         editarEtiqueta,
         asociarEtiqueta,
         asignarEnLista,
+        marcarBloqueoIA,
+        aplicarControlIA,
+        guardarControlIA,
         pausarManual,
         reactivar,
         registrarIdPropio,
@@ -660,6 +737,8 @@ function crearControlConversaciones({
                 permitido: permitido(jid),
                 pausado: c.pausado,
                 enListaAsesor: c.enListaAsesor,
+                origenLista: c.origenLista,
+                bloqueadoIA: c.bloqueadoIA,
                 etiquetasIds: [...c.etiquetas],
                 etiquetasNombres: [...c.etiquetas].map(
                     id => etiquetas.get(id) || id

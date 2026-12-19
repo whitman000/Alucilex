@@ -2,7 +2,14 @@
 const crypto = require('crypto');
 const { db } = require('./firebase_caj');
 const COLECCION = 'control_sesiones_whatsapp_caj';
-const DURACION_MS = 90000;
+const LEASE_MINIMO_MS = 30000;
+const DURACION_MS = (() => {
+    const configurado = Number(process.env.ALUCILEX_LEASE_MS);
+    if (!Number.isFinite(configurado) || configurado <= 0) {
+        return 90000;
+    }
+    return Math.max(LEASE_MINIMO_MS, Math.floor(configurado));
+})();
 const instanciaId = crypto.randomUUID();
 const tokens = new Map();
 function validarSesion(id) {
@@ -64,7 +71,32 @@ async function liberar(id) {
         return true;
     });
 }
+async function obtenerBloqueo(id) {
+    const ref = referencia(id);
+    const snap = await ref.get();
+
+    if (!snap.exists) return null;
+
+    const datos = snap.data() || {};
+    const venceEn = Number(datos.venceEn) || 0;
+
+    if (venceEn <= 0) return null;
+
+    return {
+        instanciaId: datos.instanciaId || null,
+        venceEn,
+        restanteMs: Math.max(0, venceEn - Date.now())
+    };
+}
 function tieneControl(id) { return tokens.has(id); }
 function obtenerToken(id) { return tokens.get(id) || null; }
 function obtenerInstanciaId() { return instanciaId; }
-module.exports = { adquirir, renovar, liberar, obtenerInstanciaId, tieneControl, obtenerToken };
+module.exports = {
+    adquirir,
+    renovar,
+    liberar,
+    obtenerBloqueo,
+    obtenerInstanciaId,
+    tieneControl,
+    obtenerToken
+};

@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { adquirir, renovar, liberar, tieneControl, obtenerInstanciaId, obtenerToken } = require('./control_exclusividad_caj');
+const { adquirir, renovar, liberar, obtenerBloqueo, tieneControl, obtenerInstanciaId, obtenerToken } = require('./control_exclusividad_caj');
 const { empaquetar, restaurar } = require('./respaldo_sesiones_caj');
 const {
     guardarRespaldo, obtenerRespaldo, obtenerEstadoRespaldo,
@@ -34,10 +34,44 @@ function hashArchivos(folder) {
     visitar(folder, '');
     return JSON.stringify(resultado);
 }
+async function renovarConReintentos(sessionId, intentos = 3, esperaMs = 4000) {
+    let ultimoError = null;
+
+    for (let intento = 1; intento <= intentos; intento++) {
+        try {
+            return await renovar(sessionId);
+        } catch (error) {
+            ultimoError = error;
+
+            if (intento < intentos) {
+                console.warn(
+                    `[CAJ LEASE] Renovacion fallida (${intento}/${intentos}) para ${sessionId}: ${error.message}; reintentando`
+                );
+                await new Promise(resolve => setTimeout(resolve, esperaMs));
+            }
+        }
+    }
+
+    throw ultimoError;
+}
 async function iniciar(sessionId, folder, detener) {
     if (!habilitado()) return true;
     if (sesiones.has(sessionId)) return tieneControl(sessionId);
-    if (!await adquirir(sessionId)) return false;
+    if (!await adquirir(sessionId)) {
+        try {
+            const bloqueo = await obtenerBloqueo(sessionId);
+            if (bloqueo) {
+                console.warn(
+                    `[CAJ LEASE] Bloqueo activo para ${sessionId}: instancia ${bloqueo.instanciaId || 'desconocida'}, expira en ${Math.ceil(bloqueo.restanteMs / 1000)}s`
+                );
+            } else {
+                console.warn(`[CAJ LEASE] Sesion ${sessionId} sin exclusividad disponible`);
+            }
+        } catch (error) {
+            console.warn(`[CAJ LEASE] No se pudo consultar el bloqueo de ${sessionId}: ${error.message}`);
+        }
+        return false;
+    }
     const estado = {
         perdido: false,
         ocupado: false,
@@ -49,12 +83,49 @@ async function iniciar(sessionId, folder, detener) {
     sesiones.set(sessionId, estado);
     try {
         const manifiesto = await obtenerEstadoRespaldo(sessionId);
-        if (!fs.existsSync(path.join(folder, 'creds.json')) && manifiesto?.revocado !== true && manifiesto?.version) {
-            if (fs.existsSync(folder)) throw new Error('Carpeta de sesion incompleta: restauracion detenida');
-            const paquete = await obtenerRespaldo(sessionId, manifiesto.version);
-            restaurar(paquete, folder, clave());
+        const rutaCreds = path.join(folder, 'creds.json');
+
+        if (!fs.existsSync(rutaCreds)) {
+            if (!manifiesto || !manifiesto.version) {
+                console.log(`[CAJ RESPALDO] Restauracion omitida para ${sessionId}: sin respaldo publicado`);
+            } else if (manifiesto.revocado === true) {
+                console.log(`[CAJ RESPALDO] Restauracion omitida para ${sessionId}: respaldo revocado`);
+            } else {
+                let etiquetasLocales = null;
+
+                if (fs.existsSync(folder)) {
+                    const rutaEtiquetas = path.join(folder, 'etiquetas.json');
+                    try {
+                        if (fs.existsSync(rutaEtiquetas)) {
+                            etiquetasLocales = fs.readFileSync(rutaEtiquetas);
+                        }
+                    } catch (error) {
+                        console.warn(`[CAJ RESPALDO] No se pudo conservar etiquetas locales de ${sessionId}: ${error.message}`);
+                    }
+
+                    console.warn(`[CAJ RESPALDO] Carpeta de sesion incompleta sin creds.json; limpiando ${folder}`);
+                    fs.rmSync(folder, { recursive: true, force: true });
+                }
+
+                console.log(`[CAJ RESPALDO] Descargando respaldo ${manifiesto.version} para ${sessionId}`);
+                const paquete = await obtenerRespaldo(sessionId, manifiesto.version);
+                console.log(`[CAJ RESPALDO] Restaurando sesion ${sessionId} desde respaldo`);
+                restaurar(paquete, folder, clave());
+
+                if (etiquetasLocales) {
+                    try {
+                        fs.mkdirSync(folder, { recursive: true });
+                        fs.writeFileSync(path.join(folder, 'etiquetas.json'), etiquetasLocales);
+                    } catch (error) {
+                        console.warn(`[CAJ RESPALDO] No se pudieron recolocar etiquetas locales de ${sessionId}: ${error.message}`);
+                    }
+                }
+            }
+        } else {
+            console.log(`[CAJ RESPALDO] Sesion ${sessionId} con credenciales locales; sin restauracion`);
         }
-        if (!await renovar(sessionId)) {
+
+        if (!await renovarConReintentos(sessionId)) {
             throw new Error('Lease vencido durante la restauracion');
         }
 
@@ -82,7 +153,7 @@ async function iniciar(sessionId, folder, detener) {
             if (estado.ocupado || estado.perdido) return;
             estado.ocupado = true;
             try {
-                if (!await renovar(sessionId)) throw new Error('Lease perdido o vencido');
+                if (!await renovarConReintentos(sessionId)) throw new Error('Lease perdido o vencido');
                 if (!estado.perdido) {
                     estado.ultimaConfirmacion = Date.now();
                 }
