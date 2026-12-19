@@ -1,0 +1,1352 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALUCILEX | Editor Judicial</title>
+<style>
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    font: 14px Arial, sans-serif;
+    background: #edf1f6;
+    color: #17263a;
+}
+header {
+    height: 58px;
+    background: #12243b;
+    color: #fff;
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+header strong { font-size: 17px; }
+header span { color: #cfdae8; font-size: 12px; }
+.layout {
+    display: grid;
+    grid-template-columns: 300px minmax(0,1fr);
+    min-height: calc(100vh - 58px);
+}
+aside {
+    background: #fff;
+    padding: 19px;
+    border-right: 1px solid #d9e0e9;
+    overflow: auto;
+}
+h3 { font-size: 15px; margin: 0 0 12px; }
+section { margin-bottom: 24px; }
+label {
+    display: block;
+    margin: 10px 0 6px;
+    font-size: 12px;
+    font-weight: bold;
+}
+input,select,button { font: inherit; }
+input[type="text"],select {
+    width: 100%;
+    padding: 11px;
+    border: 1px solid #c7d1de;
+    border-radius: 7px;
+    background: #fff;
+}
+input[type="file"] { width: 100%; font-size: 12px; }
+button {
+    padding: 9px 12px;
+    border: 1px solid #bdc8d7;
+    border-radius: 6px;
+    background: white;
+    color: #17263a;
+    cursor: pointer;
+}
+button:hover { background: #e9eef5; }
+button.primary {
+    color: white;
+    background: #20456f;
+    border-color: #20456f;
+}
+button:disabled { opacity: .5; cursor: not-allowed; }
+.wide { width: 100%; margin-top: 12px; }
+.muted { color: #68788c; font-size: 12px; line-height: 1.5; }
+.work { min-width: 0; padding: 12px; }
+.toolbar {
+    background: white;
+    border: 1px solid #d9e1ea;
+    border-radius: 8px;
+    padding: 9px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    align-items: center;
+}
+.toolbar .spacer { flex: 1; }
+.toolbar button { white-space: nowrap; }
+.document-area {
+    margin-top: 12px;
+    height: calc(100vh - 164px);
+    overflow: auto;
+}
+.page {
+    background: white;
+    width: 100%;
+    min-height: 100%;
+    margin: 0 auto;
+    padding: 35px 48px;
+    outline: none;
+    box-shadow: 0 2px 12px #00000012;
+    font: 12pt/1.6 "Times New Roman", serif;
+    overflow-wrap: anywhere;
+    cursor: text;
+    user-select: text;
+}
+.page:focus { outline: 2px solid #b4c9e1; }
+.page p { margin: 0 0 12px; }
+.page table {
+    border-collapse: collapse;
+    max-width: 100%;
+}
+.page td,.page th { padding: 5px; border: 1px solid #bbb; }
+.estado {
+    margin-top: 9px;
+    font-size: 12px;
+    color: #516176;
+}
+.progreso {
+    height: 6px;
+    background: #dde6f0;
+    overflow: hidden;
+    border-radius: 4px;
+    display: none;
+    margin-top: 8px;
+}
+.progreso.activo { display: block; }
+.progreso::before {
+    content: "";
+    display: block;
+    width: 35%;
+    height: 100%;
+    background: #286aa5;
+    animation: avanzar 1.1s ease-in-out infinite alternate;
+}
+@keyframes avanzar {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(290%); }
+}
+body.sin-panel .layout { display: block; }
+body.sin-panel aside { display: none; }
+body.sin-panel .work { width: 100%; }
+body.pantalla header { display: none; }
+body.pantalla .layout { min-height: 100vh; }
+body.pantalla .document-area {
+    height: calc(100vh - 105px);
+}
+@media(max-width:750px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid #ddd; }
+    .page { padding: 24px; }
+}
+@page { size: A4; margin: 20mm; }
+@media print {
+    header, aside, .toolbar, .estado, .progreso {
+        display: none !important;
+    }
+    body, .work, .page { background: white; }
+    .layout { display: block; }
+    .work { padding: 0; }
+    .document-area { height: auto; overflow: visible; margin: 0; }
+    .page {
+        width: auto;
+        padding: 0;
+        box-shadow: none;
+        outline: none;
+    }
+}
+/* ALUCILEX_ESTILO_207 */
+:root {
+    --azul: #153b68;
+    --dorado: #c89a42;
+    --borde: #9eafc4;
+}
+body { background: #dce5ef; }
+
+header {
+    background: #102b4c;
+    border-bottom: 4px solid var(--dorado);
+}
+aside {
+    background: #f7f9fc;
+    border-right: 3px solid var(--azul);
+}
+section {
+    background: #fff;
+    padding: 15px;
+    border: 2px solid #b5c4d6;
+    border-left: 4px solid var(--dorado);
+    border-radius: 9px;
+    box-shadow: 0 2px 7px #152d4b12;
+}
+h3 { color: #12365f; }
+
+input[type="text"], select, input[type="file"] {
+    border: 2px solid var(--borde);
+    border-radius: 6px;
+    padding: 10px;
+    background: #fff;
+}
+input:focus, select:focus {
+    outline: 2px solid #326da7;
+    outline-offset: 1px;
+}
+.toolbar {
+    position: relative;
+    border: 2px solid var(--azul);
+    border-top: 4px solid var(--dorado);
+    box-shadow: 0 2px 8px #102b4c1a;
+}
+.toolbar button {
+    border: 1.5px solid #839bb8;
+    font-weight: 600;
+}
+.toolbar button.primary {
+    background: #164679;
+    border-color: #164679;
+}
+.document-area {
+    border: 2px solid #849bb8;
+    border-radius: 7px;
+    background: #cfdbe8;
+}
+.page {
+    border: 2px solid #718aa7;
+    box-shadow: 0 5px 16px #102b4c20;
+}
+.page:focus {
+    border-color: #164d8a;
+    outline: 2px solid #164d8a;
+}
+.estado {
+    background: #fff;
+    padding: 10px;
+    border: 1px solid #b5c4d6;
+    border-left: 4px solid var(--azul);
+    border-radius: 5px;
+}
+.ayuda { position: relative; }
+.ayuda summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 9px 12px;
+    border-radius: 6px;
+    border: 2px solid var(--dorado);
+    background: #fff7e6;
+    font-weight: bold;
+    color: #173b63;
+}
+.ayuda summary::-webkit-details-marker { display: none; }
+.ayuda-contenido {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    width: min(360px, 80vw);
+    z-index: 50;
+    background: white;
+    border: 2px solid var(--azul);
+    border-top: 4px solid var(--dorado);
+    border-radius: 8px;
+    padding: 16px;
+    box-shadow: 0 10px 24px #102b4c35;
+    font-size: 13px;
+    line-height: 1.6;
+    font-weight: normal;
+}
+.ayuda-contenido p { margin: 0 0 10px; }
+.ayuda-contenido p:last-child { margin-bottom: 0; }
+
+@media print {
+    .ayuda { display: none !important; }
+    .page { border: none; box-shadow: none; }
+    .document-area { border: none; background: white; }
+}
+/* ALUCILEX_GRUPOS_208 */
+.toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.grupo-herramientas {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px;
+    border: 1px solid #9dafc6;
+    border-radius: 7px;
+    background: #f0f4f9;
+}
+.grupo-herramientas button {
+    margin: 0;
+}
+.ayuda-aislada {
+    margin-left: auto;
+    padding-left: 12px;
+    border-left: 2px solid #c89a42;
+}
+.ayuda-aislada .ayuda summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0;
+    border: 1px solid #6f91b7;
+    border-radius: 50%;
+    background: #eff5fd;
+    color: #164679;
+    font-size: 15px;
+    font-weight: bold;
+}
+.ayuda-aislada .ayuda-contenido {
+    left: auto;
+    right: 0;
+}
+@media (max-width: 750px) {
+    .ayuda-aislada {
+        margin-left: auto;
+    }
+}
+</style>
+</head>
+<body>
+<header>
+    <strong>⚖ ALUCILEX | Redacción Judicial</strong>
+    <span>Editor local · Sin conexión al expediente</span>
+</header>
+
+<div class="layout">
+<aside>
+    <section>
+        <h3>Biblioteca de modelos</h3>
+        <label for="modelos">Seleccionar modelo</label>
+        <select id="modelos">
+            <option value="">Sin modelos guardados</option>
+        </select>
+    </section>
+
+    <section>
+        <h3>Incorporar modelo</h3>
+        <label for="nombreModelo">Nombre del modelo</label>
+        <input id="nombreModelo" type="text"
+               placeholder="Nombre del modelo">
+
+        <label for="archivoModelo">Documento Word</label>
+        <input id="archivoModelo" type="file" accept=".docx">
+
+        <button class="primary wide" id="incorporar">
+            Incorporar a biblioteca local
+        </button>
+    </section>
+
+    <section>
+        <h3>Antecedentes adicionales</h3>
+        <input id="antecedentes" type="file"
+               accept=".pdf,.docx,.jpg,.jpeg,.png" multiple>
+        <p class="muted" id="detalleAntecedentes">
+            Sin archivos seleccionados.
+        </p>
+    </section>
+</aside>
+
+<main class="work">
+    <div class="toolbar">
+        <div class="grupo-herramientas"><button id="panel">Ocultar panel</button>
+
+        </div><div class="grupo-herramientas"><button id="negrita"><b>N</b></button>
+        <button id="cursiva"><i>C</i></button>
+        <button id="subrayado"><u>S</u></button>
+        </div><div class="grupo-herramientas"><button id="izquierda">Izquierda</button>
+        <button id="centrar">Centrar</button>
+        <button id="justificar">Justificar</button>
+        </div><span class="spacer"></span>
+        <div class="grupo-herramientas"><button id="adaptarIA" class="primary" disabled
+                title="Se habilitara al conectar la ficha del expediente">
+            Adaptación de IA
+        </button>
+        </div><div class="grupo-herramientas"><button id="pantalla">Pantalla completa</button>
+        </div><div class="grupo-herramientas"><button id="guardar">Guardar HTML</button>
+        <button id="imprimir">PDF / Imprimir</button></div><div class="ayuda-aislada"><details class="ayuda">
+    <summary aria-label="Información" title="Información">ⓘ</summary>
+    <div class="ayuda-contenido">
+        <p><strong>Biblioteca:</strong> selecciona un modelo guardado.</p>
+        <p><strong>Incorporar:</strong> indica un nombre y selecciona un archivo Word.</p>
+        <p><strong>Editor:</strong> puedes escribir directamente sobre el documento.</p>
+        <p><strong>Ocultar panel:</strong> amplía el espacio de edición.</p>
+        <p><strong>Adaptación de IA:</strong> se habilitará al conectar el expediente.</p>
+        <p><strong>Guardar:</strong> descarga el borrador en formato HTML o imprime en PDF.</p>
+    </div>
+</details></div>
+    </div>
+
+    <div class="progreso" id="progreso"
+         role="progressbar"
+         aria-label="Procesando documento"></div>
+
+    <div class="document-area">
+        <article id="documento" class="page"
+                 contenteditable="true"
+                 spellcheck="true"
+                 aria-label="Documento judicial editable">
+            <p></p>
+        </article>
+    </div>
+
+    <div class="estado" id="estado" aria-live="polite">
+        Puedes escribir directamente en la hoja.
+    </div>
+</main>
+</div>
+
+<script src="mammoth_editor_caj.min.js"></script>
+<script>
+(() => {
+    'use strict';
+
+    const $ = id => document.getElementById(id);
+    const biblioteca = [];
+    let procesando = false;
+
+    function estado(texto) {
+        $('estado').textContent = texto;
+    }
+
+    function progreso(activo) {
+        procesando = activo;
+        $('progreso').classList.toggle('activo', activo);
+        $('archivoModelo').disabled = activo;
+        $('incorporar').disabled = activo;
+    }
+
+    function limpiarHTML(html) {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+
+        const permitidos = new Set([
+            'P','BR','B','STRONG','I','EM','U',
+            'H1','H2','H3','H4','UL','OL','LI',
+            'TABLE','THEAD','TBODY','TR','TD','TH',
+            'BLOCKQUOTE','SUP','SUB'
+        ]);
+
+        const excluir = new Set([
+            'SCRIPT','STYLE','IFRAME','OBJECT',
+            'EMBED','FORM','SVG','IMG','META','LINK'
+        ]);
+
+        function copiar(nodo) {
+            if (nodo.nodeType === Node.TEXT_NODE) {
+                return document.createTextNode(nodo.textContent);
+            }
+
+            if (nodo.nodeType !== Node.ELEMENT_NODE) {
+                return document.createDocumentFragment();
+            }
+
+            if (excluir.has(nodo.tagName)) {
+                return document.createDocumentFragment();
+            }
+
+            const elemento = permitidos.has(nodo.tagName)
+                ? document.createElement(nodo.tagName.toLowerCase())
+                : document.createElement('span');
+
+            for (const hijo of nodo.childNodes) {
+                elemento.appendChild(copiar(hijo));
+            }
+
+            return elemento;
+        }
+
+        const fragmento = document.createDocumentFragment();
+
+        for (const nodo of doc.body.childNodes) {
+            fragmento.appendChild(copiar(nodo));
+        }
+
+        return fragmento;
+    }
+
+    async function abrirModelo(archivo) {
+        if (procesando) return false;
+
+        if (!archivo || !archivo.name.toLowerCase().endsWith('.docx')) {
+            estado('Selecciona un archivo Word DOCX.');
+            return false;
+        }
+
+        if (archivo.size > 15 * 1024 * 1024) {
+            estado('El documento supera 15 MB.');
+            return false;
+        }
+
+        if (!window.mammoth ||
+            typeof window.mammoth.convertToHtml !== 'function') {
+            estado('Error: no se cargó el lector Word del navegador.');
+            return false;
+        }
+
+        progreso(true);
+        estado('Leyendo y convirtiendo el documento Word...');
+
+        try {
+            const buffer = await archivo.arrayBuffer();
+            const resultado = await mammoth.convertToHtml({
+                arrayBuffer: buffer
+            });
+
+            const fragmento = limpiarHTML(resultado.value);
+
+            if (!fragmento.textContent.trim()) {
+                throw new Error('No se encontró texto editable.');
+            }
+
+            $('documento').replaceChildren(fragmento);
+            $('documento').contentEditable = 'true';
+
+            estado(
+                'Documento abierto: ' + archivo.name +
+                '. Puedes editar su contenido.'
+            );
+
+            return true;
+        } catch (error) {
+            estado('Error al abrir Word: ' + error.message);
+            return false;
+        } finally {
+            progreso(false);
+        }
+    }
+
+    $('archivoModelo').addEventListener('change', async () => {
+        const archivo = $('archivoModelo').files[0];
+
+        if (archivo) {
+            await abrirModelo(archivo);
+
+            if (!$('nombreModelo').value.trim()) {
+                $('nombreModelo').value =
+                    archivo.name.replace(/\.docx$/i, '');
+            }
+        }
+    });
+
+    $('incorporar').addEventListener('click', async () => {
+        const archivo = $('archivoModelo').files[0];
+        const nombre = $('nombreModelo').value.trim();
+
+        if (!archivo || !nombre) {
+            estado('Indica el nombre y selecciona un documento Word.');
+            return;
+        }
+
+        if (procesando) return;
+
+        // Conserva una copia del estado actual del editor
+        // solamente dentro de esta sesión del navegador.
+        const html = $('documento').innerHTML;
+
+        if (!html.trim()) {
+            estado('No existe contenido para incorporar.');
+            return;
+        }
+
+        biblioteca.push({ nombre, html });
+
+        if (biblioteca.length === 1) {
+            $('modelos').replaceChildren();
+        }
+
+        const opcion = document.createElement('option');
+        opcion.value = String(biblioteca.length - 1);
+        opcion.textContent = nombre;
+        $('modelos').appendChild(opcion);
+        $('modelos').value = opcion.value;
+
+        estado('Modelo agregado a la lista local: ' + nombre);
+    });
+
+    $('modelos').addEventListener('change', () => {
+        const modelo = biblioteca[Number($('modelos').value)];
+
+        if (!modelo) return;
+
+        const contenido = limpiarHTML(modelo.html);
+        $('documento').replaceChildren(contenido);
+
+        estado('Modelo seleccionado: ' + modelo.nombre);
+    });
+
+    $('antecedentes').addEventListener('change', () => {
+        const archivos = Array.from($('antecedentes').files);
+        $('detalleAntecedentes').textContent = archivos.length
+            ? archivos.map(a => a.name).join(' | ')
+            : 'Sin archivos seleccionados.';
+    });
+
+    const comandos = {
+        negrita: 'bold',
+        cursiva: 'italic',
+        subrayado: 'underline',
+        izquierda: 'justifyLeft',
+        centrar: 'justifyCenter',
+        justificar: 'justifyFull'
+    };
+
+    for (const [boton, comando] of Object.entries(comandos)) {
+        $(boton).addEventListener('mousedown', e => e.preventDefault());
+
+        $(boton).addEventListener('click', () => {
+            $('documento').focus();
+            document.execCommand(comando, false, null);
+        });
+    }
+
+    $('panel').addEventListener('click', () => {
+        document.body.classList.toggle('sin-panel');
+
+        $('panel').textContent =
+            document.body.classList.contains('sin-panel')
+                ? 'Mostrar panel'
+                : 'Ocultar panel';
+    });
+
+    $('pantalla').addEventListener('click', async () => {
+        try {
+            if (document.fullscreenElement) {
+                await document.exitFullscreen();
+            } else {
+                await document.documentElement.requestFullscreen();
+            }
+        } catch (_) {
+            estado(
+                'El navegador no permitió pantalla completa. ' +
+                'Puedes ocultar el panel igualmente.'
+            );
+        }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+        const activa = Boolean(document.fullscreenElement);
+        document.body.classList.toggle('pantalla', activa);
+        $('pantalla').textContent =
+            activa ? 'Salir de pantalla completa' : 'Pantalla completa';
+    });
+
+    $('guardar').addEventListener('click', () => {
+        const estilo =
+            '<style>body{font:12pt/1.6 "Times New Roman",serif;' +
+            'margin:25mm;overflow-wrap:anywhere}' +
+            'table{border-collapse:collapse}td,th{' +
+            'border:1px solid #bbb;padding:5px}/* ALUCILEX_ESTILO_207 */
+:root {
+    --azul: #153b68;
+    --dorado: #c89a42;
+    --borde: #9eafc4;
+}
+body { background: #dce5ef; }
+
+header {
+    background: #102b4c;
+    border-bottom: 4px solid var(--dorado);
+}
+aside {
+    background: #f7f9fc;
+    border-right: 3px solid var(--azul);
+}
+section {
+    background: #fff;
+    padding: 15px;
+    border: 2px solid #b5c4d6;
+    border-left: 4px solid var(--dorado);
+    border-radius: 9px;
+    box-shadow: 0 2px 7px #152d4b12;
+}
+h3 { color: #12365f; }
+
+input[type="text"], select, input[type="file"] {
+    border: 2px solid var(--borde);
+    border-radius: 6px;
+    padding: 10px;
+    background: #fff;
+}
+input:focus, select:focus {
+    outline: 2px solid #326da7;
+    outline-offset: 1px;
+}
+.toolbar {
+    position: relative;
+    border: 2px solid var(--azul);
+    border-top: 4px solid var(--dorado);
+    box-shadow: 0 2px 8px #102b4c1a;
+}
+.toolbar button {
+    border: 1.5px solid #839bb8;
+    font-weight: 600;
+}
+.toolbar button.primary {
+    background: #164679;
+    border-color: #164679;
+}
+.document-area {
+    border: 2px solid #849bb8;
+    border-radius: 7px;
+    background: #cfdbe8;
+}
+.page {
+    border: 2px solid #718aa7;
+    box-shadow: 0 5px 16px #102b4c20;
+}
+.page:focus {
+    border-color: #164d8a;
+    outline: 2px solid #164d8a;
+}
+.estado {
+    background: #fff;
+    padding: 10px;
+    border: 1px solid #b5c4d6;
+    border-left: 4px solid var(--azul);
+    border-radius: 5px;
+}
+.ayuda { position: relative; }
+.ayuda summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 9px 12px;
+    border-radius: 6px;
+    border: 2px solid var(--dorado);
+    background: #fff7e6;
+    font-weight: bold;
+    color: #173b63;
+}
+.ayuda summary::-webkit-details-marker { display: none; }
+.ayuda-contenido {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    width: min(360px, 80vw);
+    z-index: 50;
+    background: white;
+    border: 2px solid var(--azul);
+    border-top: 4px solid var(--dorado);
+    border-radius: 8px;
+    padding: 16px;
+    box-shadow: 0 10px 24px #102b4c35;
+    font-size: 13px;
+    line-height: 1.6;
+    font-weight: normal;
+}
+.ayuda-contenido p { margin: 0 0 10px; }
+.ayuda-contenido p:last-child { margin-bottom: 0; }
+
+@media print {
+    .ayuda { display: none !important; }
+    .page { border: none; box-shadow: none; }
+    .document-area { border: none; background: white; }
+}
+/* ALUCILEX_GRUPOS_208 */
+.toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.grupo-herramientas {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px;
+    border: 1px solid #9dafc6;
+    border-radius: 7px;
+    background: #f0f4f9;
+}
+.grupo-herramientas button {
+    margin: 0;
+}
+.ayuda-aislada {
+    margin-left: auto;
+    padding-left: 12px;
+    border-left: 2px solid #c89a42;
+}
+.ayuda-aislada .ayuda summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0;
+    border: 1px solid #6f91b7;
+    border-radius: 50%;
+    background: #eff5fd;
+    color: #164679;
+    font-size: 15px;
+    font-weight: bold;
+}
+.ayuda-aislada .ayuda-contenido {
+    left: auto;
+    right: 0;
+}
+@media (max-width: 750px) {
+    .ayuda-aislada {
+        margin-left: auto;
+    }
+}
+</style>';
+
+        const contenido =
+            '<!DOCTYPE html><html lang="es"><head>' +
+            '<meta charset="UTF-8"><title>Escrito judicial</title>' +
+            estilo + '</head><body>' +
+            $('documento').innerHTML + '</body></html>';
+
+        const blob = new Blob([contenido], {
+            type: 'text/html;charset=utf-8'
+        });
+
+        const url = URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = 'escrito_judicial.html';
+        enlace.click();
+
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        estado('Documento HTML descargado.');
+    });
+
+    $('imprimir').addEventListener('click', () => window.print());
+})();
+</script>
+<!-- ALUCILEX_BIBLIOTECA_FIREBASE_213 -->
+<script type="module">
+import {
+    obtenerTokenFirebase,
+    observarSesionFirebase
+} from './firebase_auth_caj.js';
+
+(() => {
+    'use strict';
+
+    const $ = id => document.getElementById(id);
+    const API = '/api/caj/modelos';
+
+    let modelos = [];
+
+    function informar(texto) {
+        $('estado').textContent = texto;
+    }
+
+    function procesando(activo) {
+        $('progreso').classList.toggle('activo', activo);
+        $('incorporar').disabled = activo;
+        $('modelos').disabled = activo;
+    }
+
+    async function consultar(ruta, opciones = {}) {
+        const token = await obtenerTokenFirebase();
+
+        if (!token) {
+            throw new Error(
+                'Inicia sesion en ALUCILEX para acceder a la biblioteca.'
+            );
+        }
+
+        const headers = new Headers(opciones.headers || {});
+        headers.set('Authorization', 'Bearer ' + token);
+
+        const respuesta = await fetch(API + ruta, {
+            ...opciones,
+            headers
+        });
+
+        if (!respuesta.ok) {
+            let mensaje = 'Error HTTP ' + respuesta.status;
+
+            try {
+                const datos = await respuesta.json();
+                mensaje = datos.error || mensaje;
+            } catch (_) {}
+
+            throw new Error(mensaje);
+        }
+
+        return respuesta;
+    }
+
+    async function cargarBiblioteca() {
+        try {
+            const respuesta = await consultar('/');
+            const datos = await respuesta.json();
+
+            modelos = Array.isArray(datos.modelos)
+                ? datos.modelos
+                : [];
+
+            const selector = $('modelos');
+            selector.replaceChildren();
+
+            const inicial = document.createElement('option');
+            inicial.value = '';
+            inicial.textContent = modelos.length
+                ? 'Seleccione un modelo'
+                : 'Biblioteca sin modelos';
+            selector.appendChild(inicial);
+
+            for (const modelo of modelos) {
+                const opcion = document.createElement('option');
+                opcion.value = modelo.id;
+                opcion.textContent =
+                    (modelo.titulo || modelo.nombre);
+                selector.appendChild(opcion);
+            }
+
+            informar(
+                'Biblioteca conectada: ' +
+                modelos.length + ' modelo(s) disponibles.'
+            );
+        } catch (error) {
+            informar(error.message);
+        }
+    }
+
+    async function incorporarModelo(evento) {
+        evento.preventDefault();
+        evento.stopImmediatePropagation();
+
+        const archivo = $('archivoModelo').files[0];
+        const nombre = $('nombreModelo').value.trim();
+
+        if (!archivo || !nombre) {
+            informar('Indica un nombre y selecciona un archivo.');
+            return;
+        }
+
+        if (!/\.(docx|pdf)$/i.test(archivo.name)) {
+            informar('Solo se admiten documentos DOCX o PDF.');
+            return;
+        }
+
+        // La IA podra sugerir categorias posteriormente.
+        // La decision de clasificacion corresponde al asesor.
+        const tipo = window.prompt(
+            'Confirma o escribe el tipo de escrito:',
+            nombre
+        );
+
+        if (tipo === null) return;
+
+        const clasificacion = tipo.trim();
+
+        if (!clasificacion) {
+            informar('Debes indicar el tipo de escrito.');
+            return;
+        }
+
+        const confirmar = window.confirm(
+            '¿Guardar el modelo "' + nombre +
+            '" como "' + clasificacion +
+            '" en la biblioteca compartida?'
+        );
+
+        if (!confirmar) return;
+
+        procesando(true);
+        informar('Validando y guardando el modelo...');
+
+        try {
+            const formulario = new FormData();
+            formulario.append('archivo', archivo);
+
+            const subida = await consultar('/', {
+                method: 'POST',
+                body: formulario
+            });
+
+            const creado = await subida.json();
+
+            if (!creado.modelo?.id) {
+                throw new Error('El servidor no devolvio el modelo.');
+            }
+
+            informar('Confirmando clasificacion...');
+
+            await consultar(
+                '/' + encodeURIComponent(creado.modelo.id) +
+                '/clasificar',
+                {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        tipo: clasificacion,
+                        titulo: nombre
+                    })
+                }
+            );
+
+            await cargarBiblioteca();
+
+            $('modelos').value = creado.modelo.id;
+
+            informar(
+                'Modelo guardado y clasificado. ' +
+                'Disponible para los asesores autorizados.'
+            );
+        } catch (error) {
+            informar(
+                'No se completo la incorporacion: ' +
+                error.message +
+                '. Si la carga se realizo, puede haber quedado pendiente de clasificacion.'
+            );
+        } finally {
+            procesando(false);
+        }
+    }
+
+    async function seleccionarModelo(evento) {
+        evento.stopImmediatePropagation();
+
+        const id = $('modelos').value;
+
+        if (!id) return;
+
+        const modelo = modelos.find(m => m.id === id);
+
+        if (!modelo) {
+            informar('Modelo no encontrado.');
+            return;
+        }
+
+        if (modelo.formato !== '.docx') {
+            informar(
+                'El modelo PDF esta almacenado, pero todavia ' +
+                'no se puede importar para edicion. Selecciona un DOCX.'
+            );
+            return;
+        }
+
+        procesando(true);
+        informar('Recuperando modelo Word desde Firebase...');
+
+        try {
+            const respuesta = await consultar(
+                '/' + encodeURIComponent(id) + '/archivo'
+            );
+
+            const buffer = await respuesta.arrayBuffer();
+
+            if (!window.mammoth?.convertToHtml) {
+                throw new Error('El lector Word no esta disponible.');
+            }
+
+            const convertido = await window.mammoth.convertToHtml({
+                arrayBuffer: buffer
+            });
+
+            // Insertar solo estructura y texto conocidos.
+            const documento = new DOMParser().parseFromString(
+                convertido.value,
+                'text/html'
+            );
+
+            const etiquetas = new Set([
+                'P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U',
+                'H1', 'H2', 'H3', 'H4',
+                'UL', 'OL', 'LI',
+                'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH',
+                'BLOCKQUOTE', 'SUP', 'SUB'
+            ]);
+
+            const prohibidas = new Set([
+                'SCRIPT', 'STYLE', 'IFRAME', 'OBJECT',
+                'EMBED', 'SVG', 'FORM', 'INPUT', 'IMG'
+            ]);
+
+            function limpiar(nodo) {
+                if (nodo.nodeType === Node.TEXT_NODE) {
+                    return document.createTextNode(nodo.textContent);
+                }
+
+                const fragmento = document.createDocumentFragment();
+
+                if (nodo.nodeType !== Node.ELEMENT_NODE ||
+                    prohibidas.has(nodo.tagName)) {
+                    return fragmento;
+                }
+
+                const elemento = etiquetas.has(nodo.tagName)
+                    ? document.createElement(
+                        nodo.tagName.toLowerCase()
+                    )
+                    : document.createElement('span');
+
+                for (const hijo of nodo.childNodes) {
+                    elemento.appendChild(limpiar(hijo));
+                }
+
+                return elemento;
+            }
+
+            const contenido = document.createDocumentFragment();
+
+            for (const nodo of documento.body.childNodes) {
+                contenido.appendChild(limpiar(nodo));
+            }
+
+            if (!contenido.textContent.trim()) {
+                throw new Error('El documento no contiene texto editable.');
+            }
+
+            $('documento').replaceChildren(contenido);
+            $('documento').contentEditable = 'true';
+
+            informar(
+                'Modelo abierto: ' +
+                (modelo.titulo || modelo.nombre) +
+                '. Puedes modificar esta copia sin alterar el original.'
+            );
+        } catch (error) {
+            informar('No fue posible abrir el modelo: ' + error.message);
+        } finally {
+            procesando(false);
+        }
+    }
+
+    // Captura prioritaria para evitar que la antigua
+    // biblioteca temporal duplique las operaciones.
+    $('incorporar').addEventListener(
+        'click', incorporarModelo, true
+    );
+
+    $('modelos').addEventListener(
+        'change', seleccionarModelo, true
+    );
+
+    observarSesionFirebase(usuario => {
+        if (usuario) {
+            cargarBiblioteca();
+        } else {
+            modelos = [];
+            $('modelos').replaceChildren(
+                new Option('Inicia sesion en ALUCILEX', '')
+            );
+            informar('Biblioteca protegida. Inicia sesion en ALUCILEX.');
+        }
+    });
+})();
+</script>
+<!-- ALUCILEX_FUENTES_218 -->
+<script type="module">
+import {
+    obtenerTokenFirebase,
+    observarSesionFirebase
+} from './firebase_auth_caj.js';
+
+(() => {
+    'use strict';
+
+    const archivos = document.getElementById('antecedentes');
+
+    if (!archivos) return;
+
+    const panel = document.createElement('section');
+    panel.id = 'fuentes-judiciales-218';
+
+    Object.assign(panel.style, {
+        margin: '14px 0',
+        padding: '14px',
+        border: '2px solid #2563eb',
+        borderRadius: '10px',
+        background: '#eff6ff',
+        color: '#172554'
+    });
+
+    const titulo = document.createElement('strong');
+    titulo.textContent = 'Antecedentes para la IA';
+    titulo.style.display = 'block';
+    titulo.style.marginBottom = '12px';
+
+    const etiqueta = document.createElement('label');
+    etiqueta.textContent = 'Expediente judicial';
+    etiqueta.style.display = 'block';
+    etiqueta.style.marginBottom = '6px';
+
+    const selector = document.createElement('select');
+    selector.id = 'expediente-ia';
+    selector.style.width = '100%';
+    selector.style.padding = '9px';
+    selector.style.marginBottom = '12px';
+
+    const opcionInicial = document.createElement('option');
+    opcionInicial.value = '';
+    opcionInicial.textContent = 'Seleccionar expediente';
+    selector.appendChild(opcionInicial);
+
+    function crearCasilla(texto, marcada) {
+        const label = document.createElement('label');
+
+        Object.assign(label.style, {
+            display: 'flex',
+            gap: '8px',
+            alignItems: 'center',
+            margin: '9px 0',
+            fontSize: '13px'
+        });
+
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = marcada;
+
+        const descripcion = document.createElement('span');
+        descripcion.textContent = texto;
+
+        label.append(check, descripcion);
+
+        return { label, check };
+    }
+
+    const ficha = crearCasilla(
+        'Utilizar antecedentes de la ficha',
+        true
+    );
+
+    const adicionales = crearCasilla(
+        'Utilizar documentos adicionales',
+        true
+    );
+
+    const estado = document.createElement('div');
+    estado.style.fontSize = '12px';
+    estado.style.marginTop = '10px';
+    estado.textContent = 'Preparando expedientes...';
+
+    const resumen = document.createElement('div');
+    resumen.style.fontSize = '12px';
+    resumen.style.marginTop = '8px';
+    resumen.textContent = 'Sin documentos adicionales.';
+
+    panel.append(
+        titulo,
+        etiqueta,
+        selector,
+        ficha.label,
+        adicionales.label,
+        estado,
+        resumen
+    );
+
+    archivos.insertAdjacentElement('beforebegin', panel);
+
+    function actualizar() {
+        const cantidad = archivos.files.length;
+
+        resumen.textContent = cantidad
+            ? cantidad + ' documento(s) adicional(es) seleccionado(s).'
+            : 'Sin documentos adicionales.';
+
+        archivos.disabled = !adicionales.check.checked;
+    }
+
+    adicionales.check.addEventListener('change', actualizar);
+    archivos.addEventListener('change', actualizar);
+
+    async function cargarExpedientes() {
+        const token = await obtenerTokenFirebase();
+
+        if (!token) {
+            estado.textContent = 'Inicia sesion en ALUCILEX.';
+            return;
+        }
+
+        const respuesta = await fetch('/api/caj/casos', {
+            headers: {
+                Authorization: 'Bearer ' + token
+            }
+        });
+
+        if (!respuesta.ok) {
+            throw new Error(
+                'No fue posible consultar expedientes: ' +
+                respuesta.status
+            );
+        }
+
+        const datos = await respuesta.json();
+
+        const casos = Array.isArray(datos)
+            ? datos
+            : Array.isArray(datos.casos)
+                ? datos.casos
+                : [];
+
+        selector.replaceChildren(opcionInicial);
+
+        for (const caso of casos) {
+            if (!caso.id) continue;
+
+            const opcion = document.createElement('option');
+
+            opcion.value = caso.id;
+
+            opcion.textContent = [
+                caso.usuario_nombre ||
+                    caso.usuario?.nombre ||
+                    caso.nombre ||
+                    'Expediente',
+                caso.materia || '',
+                caso.rit || caso.datos_causa?.rit || ''
+            ].filter(Boolean).join(' — ');
+
+            selector.appendChild(opcion);
+        }
+
+        estado.textContent =
+            casos.length + ' expediente(s) disponibles.';
+    }
+
+    observarSesionFirebase(async usuario => {
+        selector.disabled = !usuario;
+
+        if (!usuario) {
+            selector.replaceChildren(opcionInicial);
+            estado.textContent = 'Inicia sesion en ALUCILEX.';
+            return;
+        }
+
+        try {
+            await cargarExpedientes();
+        } catch (error) {
+            estado.textContent = error.message;
+        }
+    });
+
+    // Datos disponibles para la siguiente fase:
+    // generación del escrito con OpenRouter.
+    window.alucilexFuentesJudiciales = {
+        obtenerSeleccion() {
+            return {
+                expedienteId: ficha.check.checked
+                    ? selector.value
+                    : null,
+                usarFicha: ficha.check.checked,
+                usarDocumentos: adicionales.check.checked,
+                documentos: adicionales.check.checked
+                    ? Array.from(archivos.files)
+                    : []
+            };
+        }
+    };
+
+    actualizar();
+})();
+</script>
+</body>
+</html>
