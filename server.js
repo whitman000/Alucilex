@@ -1,4 +1,5 @@
-require('dotenv').config();
+require('./instrument');
+const Sentry = require('@sentry/node');
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
@@ -151,7 +152,9 @@ const archivosPublicos = new Set([
     '/escrituras.html',
     '/motor_escrituras.js',
     '/privacidad.html',
-    '/firebase_auth_caj.js'
+    '/firebase_auth_caj.js',
+    '/editor_judicial_caj.html',
+    '/mammoth_editor_caj.min.js'
 ]);
 app.use((req, res, next) => {
     if ((req.method === 'GET' || req.method === 'HEAD') && archivosPublicos.has(req.path)) {
@@ -396,6 +399,7 @@ app.use('/api/caj', verificarIdentidadFirebase, async (req, res, next) => {
         // propiedad y colaboracion de expedientes por asesor.
         if (!tieneRol(perfil, 'coordinador') &&
             !((req.method === 'GET' && req.path === '/casos') ||
+              (req.path === '/modelos' || req.path.startsWith('/modelos/')) ||
               (req.method === 'GET' && /^\/whatsapp\/qr\/estado\/[^/]+$/.test(req.path)) ||
               // CAJ_QR_ASESORES_73
               (req.method === 'POST' &&
@@ -449,6 +453,8 @@ app.use('/api/caj', verificarIdentidadFirebase, async (req, res, next) => {
         });
     }
 });
+
+app.use('/api/caj/modelos', require('./rutas_modelos_caj'));
 
 // RUTAS MESA DE TRABAJO JURÍDICA CAJ (Firebase + OpenRouter)
 // ============================================================
@@ -1244,6 +1250,8 @@ app.post('/api/caj/whatsapp/ia/control', async (req, res) => {
 app.get('/caj', (req, res) => {
     res.sendFile(path.join(__dirname, 'caj_dashboard.html'));
 });
+
+Sentry.setupExpressErrorHandler(app);
 
 const PORT = process.env.PORT || 3001;
 

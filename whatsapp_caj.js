@@ -507,7 +507,7 @@ let version;
     // GUARDADO DE CREDENCIALES
     // ========================================================
 
-    sock.ev.on('creds.update', async () => {
+   sock.ev.on('creds.update', async () => {
         if (!vigente()) return;
 
         try {
@@ -515,14 +515,30 @@ let version;
             if (persistencia.habilitado()) {
                 const anterior = respaldosPendientes.get(sessionId);
                 if (anterior) clearTimeout(anterior);
-                const temporizador = setTimeout(() => {
-                    respaldosPendientes.delete(sessionId);
-                    if (!vigente()) return;
-                    persistencia.respaldar(sessionId, folder).catch(error => {
-                        console.error(`[CAJ RESPALDO] ${sessionId}: ${error.message}`);
-                    });
-                }, 60000);
-                respaldosPendientes.set(sessionId, temporizador);
+                const programarRespaldoCreds = (demoraMs, intentosRestantes) => {
+                    const temporizador = setTimeout(() => {
+                        respaldosPendientes.delete(sessionId);
+                        if (!vigente()) return;
+                        persistencia.respaldar(sessionId, folder)
+                            .then(guardado => {
+                                if (guardado) {
+                                    console.log(`[CAJ RESPALDO] Sesion respaldada: ${sessionId}`);
+                                }
+                            })
+                            .catch(error => {
+                                console.error(`[CAJ RESPALDO] ${sessionId}: ${error.message}`);
+                                if (
+                                    intentosRestantes > 0 &&
+                                    vigente() &&
+                                    /Archivos (activos|modificados)/i.test(error.message)
+                                ) {
+                                    programarRespaldoCreds(15000, intentosRestantes - 1);
+                                }
+                            });
+                    }, demoraMs);
+                    respaldosPendientes.set(sessionId, temporizador);
+                };
+                programarRespaldoCreds(60000, 3);
             }
         } catch (error) {
             console.error(
