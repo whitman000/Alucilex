@@ -546,11 +546,36 @@ function crearControlConversaciones({
                         ? interpretacionCAJ.aclaracion.trim()
                         : null;
 
-                if (campoElegidoCAJ) {
-                    respuesta = encabezadoCAJ + (
-                        preguntaAclaracionCAJ ||
-                        campoElegidoCAJ.pregunta
+                // CAJ_INTRODUCCION_CUESTIONARIO_V1
+                // Mostrar introducción breve solo al iniciar el cuestionario
+                // (sin preguntas previas enviadas ni campos resueltos).
+                const esPrimeraPreguntaCAJ =
+                    Boolean(campoElegidoCAJ) &&
+                    !preguntaAclaracionCAJ &&
+                    !contexto.entrevista?.campoActual &&
+                    (
+                        !Array.isArray(contexto.entrevista?.camposResueltos) ||
+                        contexto.entrevista.camposResueltos.length === 0
+                    ) &&
+                    !(
+                        Array.isArray(contexto.historial) &&
+                        contexto.historial.some(m => m?.autor === 'ia_caj')
                     );
+
+                const introduccionCuestionarioCAJ = esPrimeraPreguntaCAJ
+                    ? 'Hola, soy el asistente virtual de atención. ' +
+                      'Para reunir sus datos y los antecedentes de su consulta ' +
+                      'para el asesor jurídico, le haré unas breves preguntas, ' +
+                      'una a la vez.\n\n'
+                    : '';
+
+                if (campoElegidoCAJ) {
+                    respuesta = encabezadoCAJ +
+                        introduccionCuestionarioCAJ +
+                        (
+                            preguntaAclaracionCAJ ||
+                            campoElegidoCAJ.pregunta
+                        );
                 } else if (
                     actual.entrevista?.esperandoDetalleAdicional === true
                 ) {
@@ -704,6 +729,167 @@ function crearControlConversaciones({
             }
 
             return repo.registrarDocumento(jid, documento);
+        },
+
+        // CAJ_CONTINUAR_ENTREVISTA_DETERMINISTA_V1
+        // Envía de inmediato la siguiente pregunta pendiente al activar
+        // "Iniciar IA" en un expediente con entrevista incompleta.
+        async continuarEntrevista(jid) {
+            if (!conectado || !permitido(jid)) {
+                return { enviado: false, motivo: 'no_habilitado' };
+            }
+
+            return encolar(jid, async () => {
+                const c = chat(jid);
+                const revisionEntrada = c.revision;
+
+                if (!conectado || c.pausado || !permitido(jid)) {
+                    return { enviado: false, motivo: 'pausado_o_no_permitido' };
+                }
+
+                const contexto = await repo.contexto(jid);
+                const actual = await repo.estado(jid);
+
+                if (
+                    c.pausado ||
+                    actual.pausado ||
+                    c.revision !== revisionEntrada ||
+                    !permitido(jid)
+                ) {
+                    return { enviado: false, motivo: 'salida_suspendida' };
+                }
+
+                if (actual.entrevista?.finalizada === true) {
+                    return { enviado: false, motivo: 'entrevista_finalizada' };
+                }
+
+                const siguienteCampoCAJ = siguientePreguntaPersonal(
+                    actual.fichaActual || {},
+                    {
+                        camposResueltos:
+                            actual.entrevista?.camposResueltos || []
+                    }
+                );
+
+                const siguienteCampoJuridicoCAJ =
+                    siguienteCampoCAJ
+                        ? null
+                        : siguientePreguntaJuridica(
+                            actual.fichaActual || {},
+                            actual.entrevista || {}
+                        );
+
+                const campoElegidoCAJ =
+                    siguienteCampoCAJ || siguienteCampoJuridicoCAJ;
+
+                const encabezadoCAJ = [
+                    `🏛️ *${contexto.centroNombre || 'CAJ'}*`,
+                    `⚖️ *Asesor Jurídico a cargo:* ${contexto.asesorNombre || 'Asesor jurídico'}`,
+                    '━━━━━━━━━━━━━━━━━━━━━━',
+                    ''
+                ].join('\n') + '\n';
+
+                const esPrimeraPreguntaCAJ =
+                    Boolean(campoElegidoCAJ) &&
+                    !contexto.entrevista?.campoActual &&
+                    (
+                        !Array.isArray(contexto.entrevista?.camposResueltos) ||
+                        contexto.entrevista.camposResueltos.length === 0
+                    ) &&
+                    !(
+                        Array.isArray(contexto.historial) &&
+                        contexto.historial.some(m => m?.autor === 'ia_caj')
+                    );
+
+                const introduccionCuestionarioCAJ = esPrimeraPreguntaCAJ
+                    ? 'Hola, soy el asistente virtual de atención. ' +
+                      'Para reunir sus datos y los antecedentes de su consulta ' +
+                      'para el asesor jurídico, le haré unas breves preguntas, ' +
+                      'una a la vez.\n\n'
+                    : '';
+
+                const preguntaCierreCAJ =
+                    '¿Tiene algún antecedente adicional que desee agregar a su consulta?';
+
+                let respuesta;
+
+                if (campoElegidoCAJ) {
+                    respuesta = encabezadoCAJ +
+                        introduccionCuestionarioCAJ +
+                        campoElegidoCAJ.pregunta;
+                } else if (
+                    actual.entrevista?.esperandoDetalleAdicional === true
+                ) {
+                    respuesta = encabezadoCAJ +
+                        '¿Qué antecedente adicional desea agregar a su consulta?';
+                } else if (
+                    actual.entrevista?.cierre_preguntado === true
+                ) {
+                    respuesta = encabezadoCAJ +
+                        'Para finalizar su entrevista, ¿desea agregar ' +
+                        'otro antecedente? Responda sí o no.';
+                } else {
+                    respuesta = encabezadoCAJ + preguntaCierreCAJ;
+                }
+
+                const idSalida = generarId();
+
+                registrarIdPropio(idSalida);
+
+                await repo.reservarSalida(
+                    jid,
+                    idSalida
+                );
+
+                if (
+                    !conectado ||
+                    c.pausado ||
+                    c.revision !== revisionEntrada ||
+                    !permitido(jid)
+                ) {
+                    return { enviado: false, motivo: 'salida_cancelada' };
+                }
+
+                const idRealTransporte = await enviar(
+                    jid,
+                    respuesta,
+                    idSalida
+                );
+
+                if (
+                    typeof idRealTransporte === 'string' &&
+                    idRealTransporte
+                ) {
+                    registrarIdPropio(idRealTransporte);
+                }
+
+                await repo.marcarSalida(
+                    jid,
+                    idSalida,
+                    respuesta
+                );
+
+                if (
+                    campoElegidoCAJ &&
+                    respuesta.includes(campoElegidoCAJ.pregunta) &&
+                    typeof repo.registrarCampoPreguntado === 'function'
+                ) {
+                    await repo.registrarCampoPreguntado(
+                        jid,
+                        campoElegidoCAJ.campo
+                    );
+
+                    console.log('[CAJ CONTROL] Campo impulsado al iniciar IA', {
+                        chat: clave(jid).slice(0, 12),
+                        campo: campoElegidoCAJ.campo
+                    });
+                }
+
+                return {
+                    enviado: true,
+                    campo: campoElegidoCAJ?.campo || 'cierre'
+                };
+            });
         },
 
 

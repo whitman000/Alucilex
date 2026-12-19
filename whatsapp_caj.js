@@ -1789,7 +1789,8 @@ async function activarIAEnChat(
     numero,
     activar = true,
     dispararSaludo = false,
-    soloSiHayPendiente = false
+    soloSiHayPendiente = false,
+    impulsarEntrevista = false
 ) {
     const control = obtenerOCrearControl(sessionId);
 
@@ -1816,6 +1817,8 @@ async function activarIAEnChat(
 
     await persistirPermisoIAFirestore(sessionId, jid, Boolean(activar));
 
+    let resultadoImpulso = null;
+
     if (
         activar &&
         dispararSaludo &&
@@ -1828,6 +1831,18 @@ async function activarIAEnChat(
             ultimosMensajesCliente.delete(jid);
 
             await control.recibir(pendiente);
+            resultadoImpulso = {
+                enviado: true,
+                origen: 'mensaje_pendiente'
+            };
+        } else if (
+            impulsarEntrevista &&
+            typeof control.continuarEntrevista === 'function'
+        ) {
+            // CAJ_IMPULSAR_PREGUNTA_INICIAR_IA_V1
+            // Si no hay mensaje en RAM tras un reinicio/despliegue,
+            // envia de inmediato la siguiente pregunta pendiente.
+            resultadoImpulso = await control.continuarEntrevista(jid);
         } else if (!soloSiHayPendiente) {
             await control.recibir({
                 jid,
@@ -1836,10 +1851,17 @@ async function activarIAEnChat(
                 texto: '[INICIO_ATENCION_CAJ]',
                 tipo: 'texto'
             });
+            resultadoImpulso = {
+                enviado: true,
+                origen: 'inicio_atencion'
+            };
         }
     }
 
-    return control.estadoChat(jid);
+    return {
+        ...control.estadoChat(jid),
+        impulsoEntrevista: resultadoImpulso
+    };
 }
 
 // ============================================================

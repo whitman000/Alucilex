@@ -1225,6 +1225,8 @@ app.post('/api/caj/whatsapp/ia/control', async (req, res) => {
         // La orden se guarda en Firestore (conversacion + expediente)
         // aunque WhatsApp este reconectando. Con conexion activa se
         // aplica ademas en RAM y se despacha el mensaje pendiente.
+        let impulsoEntrevista = null;
+
         if (accion === 'continuar') {
             await control.guardarControlIA(jid, {
                 pausado: false,
@@ -1241,9 +1243,10 @@ app.post('/api/caj/whatsapp/ia/control', async (req, res) => {
                     );
                 });
 
-                await whatsappCaj.activarIAEnChat(
+                const resultadoActivacion = await whatsappCaj.activarIAEnChat(
                     sessionId,
                     jid,
+                    true,
                     true,
                     true,
                     true
@@ -1252,7 +1255,10 @@ app.post('/api/caj/whatsapp/ia/control', async (req, res) => {
                         '[CAJ CONTROL IA] Error despachando mensaje pendiente:',
                         errorPendiente.message
                     );
+                    return null;
                 });
+
+                impulsoEntrevista = resultadoActivacion?.impulsoEntrevista || null;
             }
         } else {
             await control.guardarControlIA(jid, { pausado: true });
@@ -1278,9 +1284,14 @@ app.post('/api/caj/whatsapp/ia/control', async (req, res) => {
             accion,
             pausado: accion === 'pausar',
             ...(aviso ? { aviso } : {}),
+            ...(impulsoEntrevista ? { impulsoEntrevista } : {}),
             mensaje: accion === 'pausar'
                 ? 'IA pausada por el asesor'
-                : 'IA autorizada para continuar al recibir un mensaje del cliente'
+                : (
+                    impulsoEntrevista?.enviado === true
+                        ? 'IA activada y siguiente pregunta enviada al cliente'
+                        : 'IA autorizada para continuar al recibir un mensaje del cliente'
+                )
         });
 
     } catch (error) {
