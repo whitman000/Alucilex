@@ -61,6 +61,7 @@ const sesionesDetenidas = new Set();
 const generaciones = new Map();
 const conflictosConsecutivos = new Map();
 const respaldosPendientes = new Map();
+const vinculacionesPendientes = new Set();
 
 const idsEnviadosPorBot = new Set();
 // CAJ_IDENTIFICAR_BOT_POR_TEXTO_V1
@@ -421,6 +422,9 @@ async function iniciarSesion(
 async function crearSesionBaileys(sessionId, generacion) {
     const folder = path.join(authDir, sessionId);
     const vinculacionNueva = !fs.existsSync(path.join(folder, 'creds.json'));
+    if (vinculacionNueva) {
+        vinculacionesPendientes.add(sessionId);
+    }
 
     const {
         state,
@@ -541,7 +545,8 @@ let version;
 
         if (!vigente()) return;
 
-        if (qr) {
+ if (qr) {
+            vinculacionesPendientes.add(sessionId);
             try {
                 const qrDataUrl = await qrcode.toDataURL(qr);
 
@@ -598,6 +603,7 @@ let version;
 
             if (codigo === DisconnectReason.loggedOut) {
                 sesionesDetenidas.add(sessionId);
+                vinculacionesPendientes.delete(sessionId);
                 cancelarReconexiones(sessionId);
                 await persistencia.revocar(sessionId).catch(error => {
                     console.error('[CAJ RESPALDO] No se pudo revocar:', error.message);
@@ -695,8 +701,13 @@ let version;
 
         if (connection === 'open') {
             if (!vigente()) return;
-            if (vinculacionNueva && persistencia.habilitado()) {
-                try { await persistencia.nuevaVinculacion(sessionId); }
+            const esNuevaVinculacion = vinculacionNueva || vinculacionesPendientes.has(sessionId);
+            if (esNuevaVinculacion && persistencia.habilitado()) {
+                try {
+                    await persistencia.nuevaVinculacion(sessionId);
+                    vinculacionesPendientes.delete(sessionId);
+                    console.log(`[CAJ RESPALDO] Nueva vinculacion habilitada: ${sessionId}`);
+                }
                 catch (error) {
                     console.error('[CAJ RESPALDO] No se pudo habilitar nueva vinculacion:', error.message);
                     sesionesDetenidas.add(sessionId);
@@ -712,13 +723,30 @@ let version;
             if (persistencia.habilitado()) {
                 const anterior = respaldosPendientes.get(sessionId);
                 if (anterior) clearTimeout(anterior);
-                const temporizador = setTimeout(() => {
-                    respaldosPendientes.delete(sessionId);
-                    if (vigente()) persistencia.respaldar(sessionId, folder).catch(error => {
-                        console.error(`[CAJ RESPALDO] ${sessionId}: ${error.message}`);
-                    });
-                }, 60000);
-                respaldosPendientes.set(sessionId, temporizador);
+                const programarRespaldo = (demoraMs, intentosRestantes) => {
+                    const temporizador = setTimeout(() => {
+                        respaldosPendientes.delete(sessionId);
+                        if (!vigente()) return;
+                        persistencia.respaldar(sessionId, folder)
+                            .then(guardado => {
+                                if (guardado) {
+                                    console.log(`[CAJ RESPALDO] Sesion respaldada: ${sessionId}`);
+                                }
+                            })
+                            .catch(error => {
+                                console.error(`[CAJ RESPALDO] ${sessionId}: ${error.message}`);
+                                if (
+                                    intentosRestantes > 0 &&
+                                    vigente() &&
+                                    /Archivos (activos|modificados)/i.test(error.message)
+                                ) {
+                                    programarRespaldo(15000, intentosRestantes - 1);
+                                }
+                            });
+                    }, demoraMs);
+                    respaldosPendientes.set(sessionId, temporizador);
+                };
+                programarRespaldo(esNuevaVinculacion ? 10000 : 60000, 3);
             }
             control.conectar(true);
 
