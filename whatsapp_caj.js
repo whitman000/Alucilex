@@ -259,6 +259,76 @@ async function persistirPermisoIAFirestore(sessionId, chatId, iaHabilitada) {
     }
 }
 
+// CAJ_SINCRONIZAR_JIDS_ETIQUETA_V1
+// Devuelve el chatId original y sus identidades vinculadas (@lid <-> @s.whatsapp.net)
+// registradas en Firestore para la misma sesion, sin requerir indices compuestos.
+async function obtenerJidsRelacionadosFirestore(sessionId, chatId) {
+    const relacionados = new Set();
+
+    if (/^\d+@(lid|s\.whatsapp\.net)$/.test(chatId)) {
+        relacionados.add(chatId);
+    } else {
+        return [];
+    }
+
+    try {
+        const { db } = require('./firebase_caj');
+        if (!db) return [...relacionados];
+
+        if (chatId.endsWith('@s.whatsapp.net')) {
+            const digitosChat = chatId.split('@')[0].replace(/\D/g, '');
+
+            if (/^\d{8,15}$/.test(digitosChat)) {
+                const snapChats = await db
+                    .collection('conversaciones_whatsapp_caj')
+                    .where('sessionId', '==', sessionId)
+                    .get();
+
+                for (const docChat of snapChats.docs) {
+                    const data = docChat.data() || {};
+                    const jidDoc = typeof data.jid === 'string'
+                        ? data.jid.trim()
+                        : '';
+
+                    if (!/^\d+@(lid|s\.whatsapp\.net)$/.test(jidDoc)) {
+                        continue;
+                    }
+
+                    const telVerif = String(data.telefono_verificado || '').replace(/\D/g, '');
+                    const telDoc = String(data.telefono || '').replace(/\D/g, '');
+
+                    if (telVerif === digitosChat || telDoc === digitosChat) {
+                        relacionados.add(jidDoc);
+                    }
+                }
+            }
+        } else if (chatId.endsWith('@lid')) {
+            const docLid = await db
+                .collection('conversaciones_whatsapp_caj')
+                .doc(`${sessionId}_${chatId}`)
+                .get();
+
+            if (docLid.exists) {
+                const data = docLid.data() || {};
+                const tel = String(
+                    data.telefono_verificado || data.telefono || ''
+                ).replace(/\D/g, '');
+
+                if (/^\d{8,15}$/.test(tel)) {
+                    relacionados.add(`${tel}@s.whatsapp.net`);
+                }
+            }
+        }
+    } catch (error) {
+        console.warn(
+            '[CAJ ETIQUETA] No se pudieron resolver JIDs relacionados en Firestore:',
+            error.message
+        );
+    }
+
+    return [...relacionados];
+}
+
 // ============================================================
 // EXTRACCION DE MENSAJES
 // ============================================================
@@ -1103,77 +1173,86 @@ let version;
                 );
             }
 
-            await control.asociarEtiqueta({
-                type: tipoAccion,
-                association
-            });
+            // CAJ_PERMISO_IA_POR_ETIQUETA_V3
+            // Quitar la etiqueta IA revoca el permiso (incluso explicito)
+            // y sincroniza identidades vinculadas (@lid <-> @s.whatsapp.net).
+            const etiquetaEvento = conocidas.find(
+                etiqueta => String(etiqueta.id) === labelId
+            );
+            const esEtiquetaIA = etiquetaEvento
+                ? evaluarAccesoPorEtiquetas([etiquetaEvento.name]).permitirIA
+                : false;
+
+            const jidsAfectados = await obtenerJidsRelacionadosFirestore(
+                sessionId,
+                chatId
+            );
 
             if (!vigente()) return;
 
-            // CAJ_PERMISO_IA_POR_ETIQUETA_V2
-            // Persistir solo transiciones reales del permiso y nunca
-            // pisar una autorizacion explicita del asesor.
-            const estadoTrasEtiqueta = control.estadoChat(chatId);
-            const etiquetaAutoriza = evaluarAccesoPorEtiquetas(
-                estadoTrasEtiqueta.etiquetasNombres
-            ).permitirIA;
-
-            let iaHabilitadaActual = control.permitido(chatId);
-            let persistirPermiso = false;
-
-            if (tipoAccion === 'remove') {
-                const hayEtiquetasSinNombre =
-                    estadoTrasEtiqueta.etiquetasIds.some(
-                        (idEtiqueta, indice) =>
-                            String(estadoTrasEtiqueta.etiquetasNombres[indice]) ===
-                            String(idEtiqueta)
-                    );
-
-                if (!etiquetaAutoriza && hayEtiquetasSinNombre) {
-                    console.warn(
-                        '[CAJ ETIQUETA] Remove con etiquetas sin nombre cargado; no se modifica el permiso IA',
-                        { chatId }
-                    );
-                } else if (!etiquetaAutoriza) {
-                    if (
-                        estadoTrasEtiqueta.enListaAsesor &&
-                        estadoTrasEtiqueta.origenLista !== 'explicito'
-                    ) {
-                        await control.asignarEnLista(chatId, false);
+            for (const jidDestino of jidsAfectados) {
+                await control.asociarEtiqueta({
+                    type: tipoAccion,
+                    association: {
+                        ...association,
+                        chatId: jidDestino
                     }
+                });
 
-                    const estadoFinal = control.estadoChat(chatId);
-                    const permisoExplicito =
-                        estadoFinal.enListaAsesor &&
-                        estadoFinal.origenLista === 'explicito';
+                if (!vigente()) return;
 
-                    if (!permisoExplicito) {
-                        await control.marcarBloqueoIA(chatId, true);
-                        iaHabilitadaActual = false;
-                        persistirPermiso = true;
-                    } else {
-                        iaHabilitadaActual = control.permitido(chatId);
+                const estadoTrasEtiqueta = control.estadoChat(jidDestino);
+                const etiquetaAutoriza = evaluarAccesoPorEtiquetas(
+                    estadoTrasEtiqueta.etiquetasNombres
+                ).permitirIA;
+
+                let iaHabilitadaDestino = control.permitido(jidDestino);
+                let persistirPermisoDestino = false;
+
+                if (tipoAccion === 'remove') {
+                    const hayEtiquetasSinNombre =
+                        estadoTrasEtiqueta.etiquetasIds.some(
+                            (idEtiqueta, indice) =>
+                                String(estadoTrasEtiqueta.etiquetasNombres[indice]) ===
+                                String(idEtiqueta)
+                        );
+
+                    if (!etiquetaAutoriza && hayEtiquetasSinNombre && !esEtiquetaIA) {
+                        console.warn(
+                            '[CAJ ETIQUETA] Remove con etiquetas sin nombre cargado; no se modifica el permiso IA',
+                            { chatId: jidDestino }
+                        );
+                    } else if (!etiquetaAutoriza) {
+                        if (esEtiquetaIA || !etiquetaEvento) {
+                            await control.asignarEnLista(jidDestino, false);
+                            await control.marcarBloqueoIA(jidDestino, true);
+                            ultimosMensajesCliente.delete(jidDestino);
+                            iaHabilitadaDestino = false;
+                            persistirPermisoDestino = true;
+                        } else {
+                            iaHabilitadaDestino = control.permitido(jidDestino);
+                        }
+                    }
+                } else if (tipoAccion === 'add') {
+                    if (etiquetaAutoriza) {
+                        await control.marcarBloqueoIA(jidDestino, false);
+                        iaHabilitadaDestino = control.permitido(jidDestino);
+                        persistirPermisoDestino = true;
                     }
                 }
-            } else if (tipoAccion === 'add') {
-                if (etiquetaAutoriza) {
-                    await control.marcarBloqueoIA(chatId, false);
-                    iaHabilitadaActual = control.permitido(chatId);
-                    persistirPermiso = true;
-                }
-            }
 
-            if (persistirPermiso) {
-                await persistirPermisoIAFirestore(
-                    sessionId,
-                    chatId,
-                    iaHabilitadaActual
+                if (persistirPermisoDestino) {
+                    await persistirPermisoIAFirestore(
+                        sessionId,
+                        jidDestino,
+                        iaHabilitadaDestino
+                    );
+                }
+
+                console.log(
+                    `[CAJ ETIQUETA] Chat: ${jidDestino} | IA: ${iaHabilitadaDestino}`
                 );
             }
-
-            console.log(
-                `[CAJ ETIQUETA] Chat: ${chatId} | IA: ${iaHabilitadaActual}`
-            );
 
             if (
                 tipoAccion === 'add' &&
