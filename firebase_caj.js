@@ -503,10 +503,18 @@ async function listarCasos() {
 }
 
 async function actualizarCaso(id, datos) {
+
     try {
         // CAJ_ACTUALIZACION_FICHAS_SEGURA_V1
         // Actualiza cada casillero sin reemplazar el grupo completo.
         const actualizacion = { ...datos };
+        const fichaPersonalEntrante =
+            datos &&
+            datos.ficha_personal &&
+            typeof datos.ficha_personal === 'object' &&
+            !Array.isArray(datos.ficha_personal)
+                ? datos.ficha_personal
+                : null;
 
         const camposPermitidos = {
             ficha_personal: [
@@ -552,12 +560,37 @@ async function actualizarCaso(id, datos) {
             }
         }
 
+        // CAJ_SYNC_NOMBRE_FICHA_CARPETA_V1
+        if (fichaPersonalEntrante) {
+            const nombreDesdeFicha = [
+                fichaPersonalEntrante.nombres,
+                fichaPersonalEntrante.apellido1,
+                fichaPersonalEntrante.apellido2
+            ]
+                .map((parte) => String(parte || '').trim())
+                .filter(Boolean)
+                .join(' ');
+
+            if (nombreDesdeFicha) {
+                actualizacion.usuario_nombre = nombreDesdeFicha;
+                actualizacion.nombre = nombreDesdeFicha;
+            }
+        }
+
         await coleccionCasos.doc(id).update({
             ...actualizacion,
             actualizadoEn: new Date()
         });
 
-        return { id, ...datos };
+        const retorno = { id, ...datos };
+        if (actualizacion.usuario_nombre) {
+            retorno.usuario_nombre = actualizacion.usuario_nombre;
+        }
+        if (actualizacion.nombre) {
+            retorno.nombre = actualizacion.nombre;
+        }
+
+        return retorno;
     } catch (error) {
         console.error("Error al actualizar expediente:", error);
         throw error;

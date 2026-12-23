@@ -1100,6 +1100,31 @@ body > header small {
             color: '#64748b'
         };
     }
+    // CAJ_SYNC_NOMBRE_FICHA_CARPETA_V1
+    function obtenerNombreDesdeFichaCAJ(fichaPersonal) {
+        if (!fichaPersonal || typeof fichaPersonal !== 'object') return '';
+        return [
+            fichaPersonal.nombres,
+            fichaPersonal.apellido1,
+            fichaPersonal.apellido2
+        ]
+            .map(parte => String(parte || '').trim())
+            .filter(Boolean)
+            .join(' ');
+    }
+
+    function obtenerNombreUnificadoCAJ(caso) {
+        if (!caso || typeof caso !== 'object') return '';
+        const desdeFicha = obtenerNombreDesdeFichaCAJ(caso.ficha_personal);
+        if (desdeFicha) return desdeFicha;
+        return String(
+            caso.usuario_nombre ||
+            caso.nombre ||
+            caso.usuario?.nombre ||
+            ''
+        ).trim();
+    }
+
     // CARGAR Y ACTUALIZAR LISTA DE CAUSAS
     async function cargarCasos() {
         const btnActualizar = document.querySelector('button[onclick="cargarCasos()"]');
@@ -1134,7 +1159,7 @@ body > header small {
                 if (mat.includes('laboral')) badgeClass = 'badge-laboral';
                 else if (mat.includes('civil')) badgeClass = 'badge-civil';
 
-                const nombre = caso.usuario_nombre || caso.nombre || caso.usuario?.nombre || 'Usuario S/N';
+                const nombre = obtenerNombreUnificadoCAJ(caso) || 'Usuario S/N';
                 const rut = caso.usuario_rut || caso.rut_titular || caso.usuario?.rut || 'S/RUT';
                 const contraparte = caso.contraparte_nombre || (typeof caso.contraparte === 'string' ? caso.contraparte : caso.contraparte?.nombre) || 'Por determinar';
                 const tribunal = caso.tribunal || caso.datos_causa?.tribunal || 'CAJ Puente Alto';
@@ -1388,6 +1413,42 @@ body > header small {
         return resultado;
     }
 
+    // CAJ_SYNC_NOMBRE_VIVO_V1
+    function sincronizarNombreDesdeAntecedentesCAJ() {
+        const nombres = document.getElementById('fichaNombres')?.value || '';
+        const apellido1 = document.getElementById('fichaApellido1')?.value || '';
+        const apellido2 = document.getElementById('fichaApellido2')?.value || '';
+        const nombreDesdeFicha = obtenerNombreDesdeFichaCAJ({
+            nombres,
+            apellido1,
+            apellido2
+        });
+
+        if (!nombreDesdeFicha) return;
+
+        const inputUsuario = document.getElementById('editUsuario');
+        if (inputUsuario) {
+            inputUsuario.value = nombreDesdeFicha;
+        }
+
+        const expedienteIdEl = document.getElementById('expedienteId');
+        if (expedienteIdEl) {
+            expedienteIdEl.textContent = nombreDesdeFicha;
+        }
+
+        if (casoActivoId) {
+            const tarjetaActiva = Array.from(
+                document.querySelectorAll('#listaCasos .case-item')
+            ).find(el => el.dataset.caseId === casoActivoId);
+            const tituloTarjeta = tarjetaActiva
+                ? tarjetaActiva.querySelector('.case-header strong')
+                : null;
+            if (tituloTarjeta) {
+                tituloTarjeta.textContent = nombreDesdeFicha;
+            }
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         const nacimiento = document.getElementById('fichaNacimiento');
         const edad = document.getElementById('fichaEdad');
@@ -1397,6 +1458,13 @@ body > header small {
                 edad.value = calcularEdadFichaCAJ(nacimiento.value);
             });
         }
+
+        ['fichaNombres', 'fichaApellido1', 'fichaApellido2'].forEach(id => {
+            const campo = document.getElementById(id);
+            if (campo) {
+                campo.addEventListener('input', sincronizarNombreDesdeAntecedentesCAJ);
+            }
+        });
     });
     function seleccionarCaso(casoOId) {
         let caso = casoOId;
@@ -1418,7 +1486,7 @@ body > header small {
         document.getElementById('panelGeneracion').style.display = 'block';
         activarPestanaCAJ('personal');
 
-        const nombre = caso.usuario_nombre || caso.nombre || caso.usuario?.nombre || '';
+        const nombre = obtenerNombreUnificadoCAJ(caso);
         const rut = caso.usuario_rut || (caso.rut_titular !== 'SIN-RUT' ? caso.rut_titular : '') || caso.usuario?.rut || '';
         // CAJ_NUMERO_REAL_LID_V1
         const telefonoCandidato =
@@ -1615,8 +1683,18 @@ body > header small {
     // GUARDAR CAMBIOS CAUSA
     async function guardarCambiosCausa() {
         if (!casoActivoId) return;
+        const fichas = obtenerFichasCAJ();
+        const inputUsuario = document.getElementById('editUsuario');
+        const nombreDesdeFicha = obtenerNombreDesdeFichaCAJ(fichas.ficha_personal);
+        const nombreFinal = nombreDesdeFicha || (inputUsuario ? inputUsuario.value.trim() : '');
+
+        if (inputUsuario && nombreFinal) {
+            inputUsuario.value = nombreFinal;
+        }
+
         const payload = {
-            usuario_nombre: document.getElementById('editUsuario').value.trim(),
+            usuario_nombre: nombreFinal,
+            nombre: nombreFinal,
             usuario_rut: document.getElementById('editRut') ? document.getElementById('editRut').value.trim() : '',
             telefono_contacto: document.getElementById('editTelefono') ? document.getElementById('editTelefono').value.trim() : '',
             domicilio: document.getElementById('editDomicilio') ? document.getElementById('editDomicilio').value.trim() : '',
@@ -1626,7 +1704,7 @@ body > header small {
             relato_hechos: document.getElementById('editHechos').value.trim(),
             hechos: [document.getElementById('editHechos').value.trim()]
         };
-        Object.assign(payload, obtenerFichasCAJ());
+        Object.assign(payload, fichas);
         try {
             const res = await fetch(`${API_BASE}/casos/${casoActivoId}`, {
                 method: 'PUT',
@@ -1636,7 +1714,7 @@ body > header small {
             const data = await res.json();
             if (data.ok) {
                 alert('✅ Cambios guardados exitosamente.');
-                cargarCasos();
+                await cargarCasos();
             } else {
                 alert('Error: ' + data.error);
             }
