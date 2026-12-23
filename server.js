@@ -25,12 +25,14 @@ const {
     listarPostulantes, 
     buscarPostulantePorTelefono,
     validarAccesoPostulante,
+    storageBucket,
     db: dbFirestore 
 } = require('./firebase_caj');
 
 const { obtenerPerfilUsuario } = require('./usuarios_auth_caj');
 const { generarInformeJuridico, confeccionarEscritoJudicial } = require('./motor_caj');
 const { analizarDocumento, guardarDocumentoEnCaso } = require('./procesador_documentos');
+const { guardarDocumentoCAJ } = require('./procesar_documentos_caj');
 const {
     iniciarSesion,
     obtenerEstadoSesion,
@@ -400,6 +402,7 @@ app.use('/api/caj', verificarIdentidadFirebase, async (req, res, next) => {
         // propiedad y colaboracion de expedientes por asesor.
         if (!tieneRol(perfil, 'coordinador') &&
             !((req.method === 'GET' && req.path === '/casos') ||
+              (req.method === 'GET' && /^\/casos\/[^/]+\/adjuntos\/[^/]+$/.test(req.path)) ||
               (req.path === '/modelos' || req.path.startsWith('/modelos/')) ||
               (req.method === 'GET' && /^\/whatsapp\/qr\/estado\/[^/]+$/.test(req.path)) ||
               // CAJ_QR_ASESORES_73
@@ -693,7 +696,7 @@ app.post('/api/caj/procesar/:id', async (req, res) => {
     }
 });
 
-// 4. Recepción de documentos adjuntos (PDFs o Imágenes)
+// 4. Recepción de documentos adjuntos (PDFs, Imágenes o Word) con respaldo en Firebase Storage
 app.post('/api/caj/adjuntos/:id', upload.any(), async (req, res) => {
     try {
         const { id } = req.params;
@@ -704,13 +707,126 @@ app.post('/api/caj/adjuntos/:id', upload.any(), async (req, res) => {
         }
 
         console.log(`📎 Recibido archivo '${archivo.originalname}' (${archivo.mimetype}) para expediente ${id}`);
-        const infoDoc = await analizarDocumento(archivo.buffer, archivo.mimetype, archivo.originalname);
-        const resultado = await guardarDocumentoEnCaso(id, infoDoc);
 
-        res.json({ ok: true, resultado });
+        const mensajeWebId = `web_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        const metaStorage = await guardarDocumentoCAJ({
+            expedienteId: id,
+            sessionId: 'dashboard',
+            mensajeId: mensajeWebId,
+            buffer: archivo.buffer,
+            mimeType: archivo.mimetype,
+            nombreArchivo: archivo.originalname
+        });
+
+        let infoDoc = {};
+        if (archivo.mimetype === 'application/pdf' || archivo.mimetype.startsWith('image/')) {
+            infoDoc = await analizarDocumento(archivo.buffer, archivo.mimetype, archivo.originalname);
+        } else {
+            infoDoc = {
+                tipo_documento: 'Documento Word',
+                resumen_probatorio: 'Archivo adjuntado al expediente desde el panel.',
+                glosa_para_otrosi: `Documento adjunto: ${archivo.originalname}.`,
+                nombre_archivo: archivo.originalname,
+                fecha_analisis: new Date().toISOString()
+            };
+        }
+
+        const documentoFinal = {
+            ...metaStorage,
+            ...infoDoc,
+            nombre_archivo: infoDoc.nombre_archivo || archivo.originalname,
+            mime_type: archivo.mimetype,
+            storage_path: metaStorage.storage_path,
+            storage_path_optimizado: metaStorage.storage_path_optimizado
+        };
+
+        const resultado = await guardarDocumentoEnCaso(id, documentoFinal);
+
+        res.json({ ok: true, resultado, documento: documentoFinal });
     } catch (error) {
         console.error('Error al procesar adjunto:', error);
         res.status(500).json({ ok: false, error: error.message });
+    }
+});
+
+// 4B. Visualizar o descargar un documento adjunto del expediente desde Firebase Storage
+app.get('/api/caj/casos/:id/adjuntos/:index', async (req, res) => {
+    try {
+        if (!storageBucket) {
+            return res.status(503).json({ ok: false, error: 'Firebase Storage no configurado' });
+        }
+
+        const { id, index } = req.params;
+        const idx = parseInt(index, 10);
+
+        const docSnap = await dbFirestore.collection('casos_caj').doc(id).get();
+        if (!docSnap.exists) {
+            return res.status(404).json({ ok: false, error: 'Expediente no encontrado' });
+        }
+
+        const data = docSnap.data();
+        const adjuntos = Array.isArray(data.documentos_probatorios) ? data.documentos_probatorios : [];
+
+        if (Number.isNaN(idx) || idx < 0 || idx >= adjuntos.length) {
+            return res.status(400).json({ ok: false, error: 'Índice de documento no válido' });
+        }
+
+        let docAdj = adjuntos[idx];
+        if (typeof docAdj === 'string' && docAdj.startsWith('{')) {
+            try { docAdj = JSON.parse(docAdj); } catch (e) {}
+        }
+
+        const rutaStorage = String(
+            (docAdj && (docAdj.storage_path || docAdj.storage_path_optimizado)) || ''
+        ).trim();
+
+        if (!rutaStorage) {
+            return res.status(404).json({
+                ok: false,
+                error: 'Este registro no tiene archivo binario guardado en Firebase Storage (fue cargado antes de habilitar el respaldo).'
+            });
+        }
+
+        if (rutaStorage.includes('..') || !rutaStorage.startsWith('expedientes/')) {
+            return res.status(400).json({ ok: false, error: 'Ruta de almacenamiento no válida' });
+        }
+
+        const archivoRef = storageBucket.file(rutaStorage);
+        const [existe] = await archivoRef.exists();
+        if (!existe) {
+            return res.status(404).json({ ok: false, error: 'El archivo ya no existe en Firebase Storage' });
+        }
+
+        const [metadata] = await archivoRef.getMetadata();
+        const [buffer] = await archivoRef.download();
+
+        const mimeDesdeDoc =
+            docAdj.mime_type ||
+            (typeof docAdj.tipo_documento === 'string' && docAdj.tipo_documento.includes('/')
+                ? docAdj.tipo_documento
+                : '');
+        const contentType = metadata?.contentType || mimeDesdeDoc || 'application/octet-stream';
+
+        const nombreLimpio = String(
+            docAdj.nombre_archivo ||
+            docAdj.nombreArchivo ||
+            docAdj.nombre ||
+            path.basename(rutaStorage) ||
+            `documento_${idx + 1}`
+        ).replace(/[\r\n"]/g, '_').trim();
+        const nombreAscii = nombreLimpio.replace(/[^\x20-\x7E]/g, '_') || `documento_${idx + 1}`;
+        const disposicion = req.query.descargar === '1' ? 'attachment' : 'inline';
+
+        res.setHeader('Content-Type', contentType);
+        res.setHeader(
+            'Content-Disposition',
+            `${disposicion}; filename="${nombreAscii}"; filename*=UTF-8''${encodeURIComponent(nombreLimpio)}`
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.send(buffer);
+    } catch (error) {
+        console.error('Error al obtener adjunto desde Storage:', error);
+        return res.status(500).json({ ok: false, error: error.message });
     }
 });
 

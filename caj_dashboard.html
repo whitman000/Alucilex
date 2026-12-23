@@ -1569,6 +1569,92 @@ body > header small {
         document.getElementById('resultadoEscrito').textContent = caso.escrito_judicial || caso.escrito_borrador || 'El escrito formal aparecerá aquí...';
     }
 
+    // CAJ_VER_DESCARGAR_ADJUNTOS_V1
+    function escaparHtmlAdjuntoCAJ(texto) {
+        return String(texto ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    async function abrirAdjuntoCAJ(idCaso, index, descargar = false) {
+        if (!idCaso) return;
+
+        let ventana = null;
+        if (!descargar) {
+            ventana = window.open('', '_blank');
+            if (ventana) {
+                ventana.document.title = 'Cargando documento...';
+                ventana.document.body.innerHTML =
+                    '<p style="font-family:sans-serif;padding:20px;color:#334155;">Cargando documento desde Firebase Storage...</p>';
+            }
+        }
+
+        try {
+            const url = `${API_BASE}/casos/${encodeURIComponent(idCaso)}/adjuntos/${index}${descargar ? '?descargar=1' : ''}`;
+            const res = await fetch(url);
+
+            if (!res.ok) {
+                if (ventana && !ventana.closed) ventana.close();
+                let mensaje = `No fue posible abrir el documento (HTTP ${res.status})`;
+                try {
+                    const errData = await res.json();
+                    if (errData && errData.error) mensaje = errData.error;
+                } catch (e) {}
+                alert('❌ ' + mensaje);
+                return;
+            }
+
+            const blob = await res.blob();
+            const disposicion = res.headers.get('Content-Disposition') || '';
+            let nombreArchivo = '';
+            const matchUtf8 = disposicion.match(/filename\*=UTF-8''([^;]+)/i);
+            const matchAscii = disposicion.match(/filename="([^"]+)"/i);
+
+            if (matchUtf8 && matchUtf8[1]) {
+                try { nombreArchivo = decodeURIComponent(matchUtf8[1]); } catch (e) { nombreArchivo = matchUtf8[1]; }
+            } else if (matchAscii && matchAscii[1]) {
+                nombreArchivo = matchAscii[1];
+            } else {
+                const docLocal = Array.isArray(casoActivoData?.documentos_probatorios)
+                    ? casoActivoData.documentos_probatorios[index]
+                    : null;
+                nombreArchivo =
+                    (docLocal && (docLocal.nombre_archivo || docLocal.nombreArchivo || docLocal.nombre)) ||
+                    `documento_${index + 1}`;
+            }
+
+            const urlBlob = URL.createObjectURL(blob);
+
+            if (descargar) {
+                const enlace = document.createElement('a');
+                enlace.href = urlBlob;
+                enlace.download = nombreArchivo;
+                document.body.appendChild(enlace);
+                enlace.click();
+                enlace.remove();
+                setTimeout(() => URL.revokeObjectURL(urlBlob), 15000);
+            } else if (ventana && !ventana.closed) {
+                ventana.location.replace(urlBlob);
+                setTimeout(() => URL.revokeObjectURL(urlBlob), 300000);
+            } else {
+                const enlace = document.createElement('a');
+                enlace.href = urlBlob;
+                enlace.target = '_blank';
+                enlace.rel = 'noopener noreferrer';
+                document.body.appendChild(enlace);
+                enlace.click();
+                enlace.remove();
+                setTimeout(() => URL.revokeObjectURL(urlBlob), 300000);
+            }
+        } catch (err) {
+            if (ventana && !ventana.closed) ventana.close();
+            alert('Error de red al obtener el documento: ' + err.message);
+        }
+    }
+
     // RENDERIZAR ADJUNTOS CON GLOSA Y BADGE NUMERADO
     function renderizarAdjuntos(adjuntos, idCaso) {
         const cont = document.getElementById('listaAdjuntos') || document.getElementById('lista-adjuntos');
@@ -1577,25 +1663,38 @@ body > header small {
             cont.innerHTML = '<div style="color: #94a3b8; font-size: 0.85rem; padding: 8px;">No hay documentos probatorios adjuntos en esta causa.</div>';
             return;
         }
+        const idCasoSeguro = String(idCaso || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         cont.innerHTML = adjuntos.map((adj, idx) => {
             let d = adj;
             if (typeof adj === 'string' && adj.startsWith('{')) {
                 try { d = JSON.parse(adj); } catch (e) {}
             }
-            const nombre = d.nombre_archivo || d.nombreArchivo || d.nombre || d.filename || ('Documento #' + (idx + 1));
-            const glosa = d.resumen_probatorio || d.glosa_para_otrosi || d.glosaOtrosi || d.resumen || '';
-            const tipo = d.tipo_documento || d.tipo || 'Documento Probatorio';
+            const nombre = escaparHtmlAdjuntoCAJ(d.nombre_archivo || d.nombreArchivo || d.nombre || d.filename || ('Documento #' + (idx + 1)));
+            const glosa = escaparHtmlAdjuntoCAJ(d.resumen_probatorio || d.glosa_para_otrosi || d.glosaOtrosi || d.resumen || '');
+            const tipo = escaparHtmlAdjuntoCAJ(d.tipo_documento || d.tipo || 'Documento Probatorio');
+            const tieneArchivo = Boolean(d && (d.storage_path || d.storage_path_optimizado));
+            const botonesArchivo = idCaso
+                ? (tieneArchivo
+                    ? `
+                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, false)" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Ver documento">👁️ Ver</button>
+                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true)" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Descargar documento">⬇️ Descargar</button>
+                      `
+                    : `<span style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #64748b; border-radius: 6px; padding: 5px 8px; font-size: 0.75rem;" title="Registro antiguo sin archivo guardado en Storage">Solo glosa</span>`)
+                : '';
             return `
-                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
-                    <div>
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
+                    <div style="min-width: 0; flex: 1;">
                         <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px; flex-wrap: wrap;">
                             <span style="background: #059669; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 700;">Doc #${idx + 1}</span>
-                            <span style="font-weight: 600; color: #0f172a; font-size: 0.9rem;">${nombre}</span>
+                            <span style="font-weight: 600; color: #0f172a; font-size: 0.9rem; word-break: break-word;">${nombre}</span>
                             <span style="background: #e2e8f0; color: #475569; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem;">${tipo}</span>
                         </div>
                         ${glosa ? `<div style="font-size: 0.83rem; color: #475569; margin-top: 4px; line-height: 1.4;">📄 <em>${glosa}</em></div>` : ''}
                     </div>
-                    ${idCaso ? `<button onclick="eliminarAdjunto('${idCaso}', ${idx})" style="background: #fee2e2; border: 1px solid #fecaca; color: #dc2626; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Eliminar documento">🗑️</button>` : ''}
+                    <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; flex-shrink: 0;">
+                        ${botonesArchivo}
+                        ${idCaso ? `<button type="button" onclick="eliminarAdjunto('${idCasoSeguro}', ${idx})" style="background: #fee2e2; border: 1px solid #fecaca; color: #dc2626; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Eliminar documento">🗑️</button>` : ''}
+                    </div>
                 </div>
             `;
         }).join('');
