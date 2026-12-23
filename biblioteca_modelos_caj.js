@@ -5,7 +5,10 @@
 // La clasificacion definitiva siempre es humana.
 
 const crypto = require('crypto');
-const { validarModeloDocumental } = require('./validar_modelos_caj');
+const {
+    validarModeloDocumental,
+    extraerTextoDesdeBuffer
+} = require('./validar_modelos_caj');
 const { db, storageBucket } = require('./firebase_caj');
 
 const COLECCION = 'modelos_judiciales_caj';
@@ -305,11 +308,38 @@ async function descargarOriginal(id) {
     };
 }
 
+// 7. EXTRAER TEXTO DE UN MODELO PARA REDACCION ASISTIDA
+async function obtenerTextoModelo(id) {
+    servicios();
+
+    const documento = await referencia(id).get();
+
+    if (!documento.exists) {
+        throw new Error('Modelo no encontrado');
+    }
+
+    const datos = documento.data();
+    const original = await descargarOriginal(id);
+    const extraccion = await extraerTextoDesdeBuffer(
+        original.buffer,
+        original.nombre
+    );
+
+    return {
+        id: documento.id,
+        titulo: datos.titulo || datos.nombre,
+        tipo: datos.tipo || 'Modelo Judicial',
+        formato: datos.formato,
+        texto: extraccion.texto || ''
+    };
+}
+
 module.exports = {
     guardarModelo,
     clasificarModelo,
     listarModelos,
     listarPendientes,
     obtenerModelo,
-    descargarOriginal
+    descargarOriginal,
+    obtenerTextoModelo
 };

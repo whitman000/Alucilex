@@ -428,8 +428,25 @@ ${textoCompleto ? `\n- TEXTO ÍNTEGRO DEL DOCUMENTO:\n${textoCompleto.slice(0, 3
 /**
  * PRODUCTO 1: Genera el Dictamen Técnico en 3 Fases (Ficha de Partes, Cronología y Hoja de Ruta CAJ)
  */
-async function generarInformeJuridico(caso) {
+async function generarInformeJuridico(caso, opciones = {}) {
     const documentosTexto = formatearDocumentosAdjuntos(caso.documentos_probatorios);
+    const tipoEscrito = String(opciones.tipoEscrito || '').trim();
+    const modelo = opciones.modelo && typeof opciones.modelo === 'object' ? opciones.modelo : null;
+    const escritoBase = String(opciones.escritoBase || '').trim();
+    const nombreEscritoBase = String(opciones.nombreEscritoBase || '').trim();
+    const normativaVerificada = String(opciones.normativaVerificada || '').trim();
+
+    const bloqueModeloPrompt = modelo && modelo.texto
+        ? `\nMODELO JURÍDICO PRECONCEBIDO SELECCIONADO (${modelo.tipo || 'Modelo'} - "${modelo.titulo || 'Plantilla'}"):\n"""\n${String(modelo.texto).trim().slice(0, 12000)}\n"""\n`
+        : '';
+
+    const bloqueEscritoBasePrompt = escritoBase
+        ? `\nESCRITO BASE / DEMANDA CONTRARIA A ANALIZAR O RESPONDER${nombreEscritoBase ? ` (${nombreEscritoBase})` : ''}:\n"""\n${escritoBase.slice(0, 14000)}\n"""\n`
+        : '';
+
+    const bloqueNormativaPrompt = normativaVerificada
+        ? `\nNORMATIVA VIGENTE VERIFICADA DESDE BASE DE DATOS:\n"""\n${normativaVerificada.slice(0, 10000)}\n"""\n`
+        : '';
 
     const promptSistema = `Eres un Abogado Tutor Senior y Asesor Forense de la Corporación de Asistencia Judicial (CAJ) en Chile, experto en litigación laboral, de familia y civil.
 
@@ -439,14 +456,14 @@ Tu misión es emitir un DICTAMEN FORENSE DE ESTRATEGIA Y VIABILIDAD estructurado
 FASE 1: FICHA DE COMPARECENCIA E INDIVIDUALIZACIÓN PROCESAL
 (Art. 254 N° 2 y 3 CPC / Art. 57 Ley 19.968 / Art. 446 Código del Trabajo)
 ======================================================================
-Extrae exhaustivamente todos los datos de los incumbentes (tanto del relato como de los documentos adjuntos):
-1. PARTE DEMANDANTE (ACTOR):
+Extrae exhaustivamente todos los datos de los incumbentes (del relato, de los documentos adjuntos y, si existe, del escrito base o demanda contraria), precisando la calidad procesal de nuestro usuario CAJ (Demandante/Solicitante o Demandado/Requerido según el tipo de actuación):
+1. PARTE DEMANDANTE / SOLICITANTE:
    - Nombre completo:
    - RUT:
    - Profesión u oficio:
    - Domicilio completo y Comuna:
    - Contacto (teléfono y correo):
-2. PARTE DEMANDADA (CONTRAPARTE O EMPLEADOR):
+2. PARTE DEMANDADA / REQUERIDA:
    - Nombre o Razón Social:
    - RUT:
    - Representante legal (si es persona jurídica) y RUT:
@@ -457,32 +474,34 @@ Extrae exhaustivamente todos los datos de los incumbentes (tanto del relato como
 ======================================================================
 FASE 2: RECONSTRUCCIÓN CRONOLÓGICA Y CORRELACIÓN FÁCTICA
 ======================================================================
-Cruza el relato del usuario con la evidencia de los documentos y construye una línea de tiempo ordenada:
+Cruza el relato del usuario con la evidencia de los documentos (y con los hechos afirmados en la demanda contraria, si se acompañó) y construye una línea de tiempo ordenada:
 - Hito 1: Origen de la relación jurídica (Fecha y lugar de inicio de relación laboral, matrimonio o nacimiento).
 - Hito 2: Desarrollo fáctico y acuerdos previos.
-- Hito 3: Hecho detonante o incumplimiento (Despido, cese de pagos de pensión, cese de convivencia).
-- Hito 4: Consecuencias y perjuicio económico actual (Cesantía, montos adeudados, vulnerabilidad).
+- Hito 3: Hecho detonante, incumplimiento o notificación de demanda contraria.
+- Hito 4: Consecuencias, perjuicio económico actual o puntos controvertidos a defender.
 
 ======================================================================
 FASE 3: DICTAMEN EN DERECHO Y HOJA DE RUTA PARA EL POSTULANTE
 ======================================================================
-1. CALIFICACIÓN JURÍDICA DE LA ACCIÓN:
-   - Tipo exacto de demanda o acción a interponer y Tribunal Competente con jurisdicción territorial.
-2. MARCO LEGAL APLICABLE:
-   - Artículos específicos del Código del Trabajo, Código Civil, Ley N° 19.968 o Ley N° 14.908.
-3. TRÁMITES PREVIOS Y REQUISITOS DE ADMISIBILIDAD:
-   - Si es Familia: ¿Requiere acta de Mediación Frustrada previa obligatoria?
-   - Si es Laboral: ¿Se presentó reclamo en la Inspección del Trabajo para suspender la caducidad de 60 días?
-4. MEDIDAS CAUTELARES URGENTES:
-   - Peticiones previas o accesorias necesarias (alimentos provisorios, retención de sueldo, arraigo, embargo).
+1. CALIFICACIÓN JURÍDICA DE LA ACTUACIÓN:
+   - Tipo exacto de escrito o defensa (demanda, contestación, excepciones, réplica, incidente) y Tribunal Competente con jurisdicción territorial (y RIT/RUC si consta).
+2. MARCO LEGAL APLICABLE (SIN INVENTAR ARTÍCULOS):
+   - Cita únicamente normas y artículos vigentes ciertos de la legislación chilena (y prioritariamente los entregados en NORMATIVA VIGENTE VERIFICADA si está presente). Si falta verificar un artículo específico, indica explícitamente "[VERIFICAR ARTÍCULO EN LEYCHILE]".
+3. TRÁMITES PREVIOS, PLAZOS Y CONTROVERSIA DE DEMANDA BASE:
+   - Si existe demanda contraria: analiza sus pretensiones, plazos de contestación, excepciones dilatorias o perentorias oponibles y hechos que deben negarse expresamente.
+   - Si es acción inicial de Familia: verifica exigencia de acta de Mediación Frustrada previa.
+   - Si es acción inicial Laboral: verifica reclamo en Inspección del Trabajo y caducidad de 60 días hábiles.
+4. MEDIDAS CAUTELARES O PROVISORIAS:
+   - Peticiones previas, accesorias o de rebaja/alzamiento según corresponda.
 5. CHECK-LIST DE PRUEBA FALTANTE:
    - Lista concreta de documentos que el usuario todavía debe aportar para asegurar el juicio.`;
 
     const promptUsuario = `ANTECEDENTES DEL EXPEDIENTE REGISTRADOS EN BD:
 RUT Titular: ${caso.rut_titular || caso.usuario_rut || 'S/R'}
+Actuación solicitada: ${tipoEscrito || 'Determinar según antecedentes'}
 Materia referencial: ${caso.materia || 'Determinar según documentos'}
 Tribunal referencial: ${caso.tribunal || caso.datos_causa?.tribunal || 'Determinar según documentos'}
-Usuario informado: ${caso.usuario_nombre || caso.usuario?.nombre || 'No informado'} (RUT: ${caso.usuario_rut || caso.usuario?.rut || 'S/R'})
+Usuario informado (nuestro patrocinado CAJ): ${caso.usuario_nombre || caso.usuario?.nombre || 'No informado'} (RUT: ${caso.usuario_rut || caso.usuario?.rut || 'S/R'})
 Domicilio informado: ${caso.usuario?.domicilio || 'No informado'} (${caso.usuario?.comuna || ''})
 Contraparte informada: ${caso.contraparte_nombre || caso.contraparte?.nombre || 'No informada'}
 Relato manual y de WhatsApp:
@@ -490,7 +509,7 @@ ${Array.isArray(caso.hechos) ? caso.hechos.join('. ') : (caso.hechos || caso.rel
 
 EVIDENCIA Y DOCUMENTACIÓN ADJUNTA (FUENTE PRINCIPAL DE DATOS):
 ${documentosTexto}
-
+${bloqueEscritoBasePrompt}${bloqueModeloPrompt}${bloqueNormativaPrompt}
 Emite el dictamen forense completo con las Fases 1, 2 y 3.`;
 
     try {
@@ -515,39 +534,57 @@ Emite el dictamen forense completo con las Fases 1, 2 y 3.`;
 /**
  * PRODUCTO 2: Confecciona el Borrador Forense formal para la OJV (Fase 4)
  */
-async function confeccionarEscritoJudicial(caso, tipoEscritoSolicitado, informePrevio) {
+async function confeccionarEscritoJudicial(caso, tipoEscritoSolicitado, informePrevio, opciones = {}) {
     const documentosTexto = formatearDocumentosAdjuntos(caso.documentos_probatorios);
+    const modelo = opciones.modelo && typeof opciones.modelo === 'object' ? opciones.modelo : null;
+    const escritoBase = String(opciones.escritoBase || '').trim();
+    const nombreEscritoBase = String(opciones.nombreEscritoBase || '').trim();
+    const normativaVerificada = String(opciones.normativaVerificada || '').trim();
+
+    const bloqueModeloPrompt = modelo && modelo.texto
+        ? `\nMODELO JURÍDICO PRECONCEBIDO OBLIGATORIO COMO ESTRUCTURA Y ESTILO (${modelo.tipo || 'Modelo'} - "${modelo.titulo || 'Plantilla'}"):\n"""\n${String(modelo.texto).trim().slice(0, 14000)}\n"""\n`
+        : '';
+
+    const bloqueEscritoBasePrompt = escritoBase
+        ? `\nESCRITO BASE / DEMANDA CONTRARIA A CONTESTAR O RESPONDER${nombreEscritoBase ? ` (${nombreEscritoBase})` : ''}:\n"""\n${escritoBase.slice(0, 14000)}\n"""\n`
+        : '';
+
+    const bloqueNormativaPrompt = normativaVerificada
+        ? `\nNORMATIVA VIGENTE VERIFICADA DESDE BASE DE DATOS:\n"""\n${normativaVerificada.slice(0, 10000)}\n"""\n`
+        : '';
 
     const promptSistema = `Eres un Redactor Forense Senior de la Corporación de Asistencia Judicial (CAJ) en Chile.
 Tu misión es redactar la FASE 4: EL BORRADOR FORMAL DE ESCRITO JUDICIAL para ser ingresado electrónicamente a la Oficina Judicial Virtual (OJV) del Poder Judicial chileno.
 
 REGLAS DE CONFECCIÓN FORENSE ESTRICTAS:
-1. SUMA Y TRIBUNAL:
-   - Suma formal completa (EN LO PRINCIPAL: Demanda...; PRIMER OTROSÍ: Documentos que se acompañan; SEGUNDO OTROSÍ: Medida cautelar si procede; TERCER OTROSÍ: Privilegio de pobreza y patrocinio).
-   - Presidido ante el Tribunal competente (S. J. L. de Letras del Trabajo, S. J. L. de Familia, etc.).
-2. COMPARECENCIA IMPECABLE (Utiliza los datos exactos individualizados en la Fase 1 del informe previo):
-   - "[Nombre Demandante], [profesión u oficio], cédula nacional de identidad N° [RUT], con domicilio en [dirección completa, comuna], a US., respetuosamente digo:"
-3. EXPOSICIÓN DE HECHOS:
-   - Redacción formal numerada derivada de la cronología de la Fase 2, fundamentada en los documentos.
-4. FUNDAMENTOS DE DERECHO:
-   - Articulación jurídica sustantiva y adjetiva de la Fase 3.
-5. PETITORIO LÍQUIDO Y CONCLUSIVO:
-   - Peticiones precisas, expresas y cuantitativas si procede.
-6. PRIMER OTROSÍ (DOCUMENTOS ACOMPAÑADOS):
-   - Incorpora cada documento probatorio adjunto acompañado con su glosa judicial formal, explicitando qué hecho acredita.
-7. OTROSÍES ACCESORIOS:
-   - Medida cautelar o provisoria si corresponde.
-   - Privilegio de pobreza y patrocinio y poder de la CAJ (Ley N° 17.995 y art. 6 Ley N° 18.120), fijando domicilio procesal y correo de la Corporación.`;
+1. CALIDAD PROCESAL Y COHERENCIA CON EL TIPO DE ESCRITO:
+   - Ajusta la redacción exactamente al tipo de escrito solicitado (ej. Demanda, Contestación de Demanda, Excepciones, Réplica, Dúplica, Incidente o Téngase Presente).
+   - Nuestro usuario patrocinado por la CAJ es: ${caso.usuario_nombre || caso.usuario?.nombre || 'el usuario indicado en el expediente'}. Si el escrito es una Contestación o defensa frente a un escrito base acompañado, redacta en calidad de DEMANDADO / REQUERIDO controvirtiendo los hechos y peticiones de la contraparte.
+2. USO DEL MODELO PRECONCEBIDO (SI SE PROPORCIONA):
+   - Sigue rigurosamente la estructura formal, orden de capítulos, estilo forense, redacción de suma, petitorio y otrosíes del MODELO JURÍDICO PRECONCEBIDO.
+   - PROHIBICIÓN CRÍTICA DE CONTAMINACIÓN: Jamás copies nombres, apellidos, RUT, domicilios, fechas, montos, RIT o hechos del caso antiguo que vengan dentro del texto del modelo. Reemplaza todos los datos variables únicamente con los antecedentes reales de este expediente y del escrito base acompañado.
+3. CONTROVERSIA DEL ESCRITO BASE / DEMANDA CONTRARIA (SI SE PROPORCIONA):
+   - Hazte cargo ordenadamente de cada hecho, monto y pretensión expuesta en el escrito contrario, negando lo improcedente, precisando los hechos reales de nuestro patrocinado y fundamentando el rechazo o acogimiento parcial según corresponda.
+4. SUMA, TRIBUNAL Y COMPARECENCIA IMPECABLE:
+   - Suma formal completa (EN LO PRINCIPAL; PRIMER OTROSÍ; SEGUNDO OTROSÍ, etc.) y encabezamiento ante el Tribunal competente.
+   - Comparecencia con los datos exactos individualizados en la Fase 1 del informe previo (si ya existe causa en trámite, indica RIT/RUC y carátula).
+5. FUNDAMENTOS DE DERECHO (CERO ALUCINACIONES):
+   - Articulación jurídica sustantiva y adjetiva precisa. Prioriza los artículos entregados en NORMATIVA VIGENTE VERIFICADA si existen y nunca inventes números de ley o artículo; si un dato normativo requiere confirmación, marca "[VERIFICAR ARTÍCULO EN LEYCHILE]".
+6. PETITORIO Y OTROSÍES ACCESORIOS:
+   - Petitorio líquido, preciso y conclusivo coherente con la acción o defensa.
+   - Incorpora los documentos probatorios adjuntos en el otrosí respectivo con su glosa judicial formal, y el privilegio de pobreza y patrocinio y poder de la CAJ (Ley N° 17.995 y art. 6 Ley N° 18.120) cuando corresponda.`;
 
     const promptUsuario = `EXPEDIENTE JUDICIAL:
 RUT Titular: ${caso.rut_titular || caso.usuario_rut || 'S/R'}
+Usuario patrocinado CAJ: ${caso.usuario_nombre || caso.usuario?.nombre || 'No informado'} (RUT: ${caso.usuario_rut || caso.usuario?.rut || 'S/R'})
+Contraparte: ${caso.contraparte_nombre || caso.contraparte?.nombre || 'No informada'}
 Tipo de escrito solicitado: ${tipoEscritoSolicitado || 'Demanda correspondiente según antecedentes'}
 Materia: ${caso.materia || 'Determinar según documentos'}
 Tribunal: ${caso.tribunal || caso.datos_causa?.tribunal || 'Determinar según documentos'}
 
 DATOS DE LOS DOCUMENTOS ADJUNTOS:
 ${documentosTexto}
-
+${bloqueEscritoBasePrompt}${bloqueModeloPrompt}${bloqueNormativaPrompt}
 ANÁLISIS PREVIO DEL INFORME (FASES 1, 2 Y 3):
 ${informePrevio || 'Sin informe previo'}
 
@@ -577,9 +614,9 @@ module.exports = {
     analizarMensajeWhatsAppCAJ,
     generarInformeJuridico,
     confeccionarEscritoJudicial,
-    generarDictamenYEscrito: async (caso, tipo) => {
-        const inf = await generarInformeJuridico(caso);
-        const esc = await confeccionarEscritoJudicial(caso, tipo, inf);
+    generarDictamenYEscrito: async (caso, tipo, opciones = {}) => {
+        const inf = await generarInformeJuridico(caso, opciones);
+        const esc = await confeccionarEscritoJudicial(caso, tipo, inf, opciones);
         return { informe: inf, escrito: esc };
     }
 };

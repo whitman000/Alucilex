@@ -1027,16 +1027,81 @@ body > header small {
 
         <!-- GENERACIÓN DE DICTAMEN Y ESCRITO JUDICIAL -->
         <div class="card" id="panelGeneracion" style="display: none;">
-            <div class="card-title">
+            <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                 <span>⚖️ Asesoría Forense y Redacción Judicial</span>
+                <button type="button" onclick="cargarBibliotecaModelosCAJ(true)" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 0.8rem; font-weight: 600;">🔄 Actualizar modelos</button>
             </div>
 
-            <div style="display: flex; gap: 10px; align-items: flex-end;">
-                <div style="flex: 1;">
-                    <label>Tipo de Escrito a Confeccionar:</label>
-                    <input type="text" id="tipoEscrito" placeholder="Ej: Demanda Laboral por Despido Injustificado / Demanda de Alimentos">
+            <!-- BIBLIOTECA COMPARTIDA DE MODELOS JUDICIALES -->
+            <details id="detallesBibliotecaModelos" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; margin-bottom: 16px;">
+                <summary style="cursor: pointer; font-weight: 700; color: #0f172a; font-size: 0.92rem; display: flex; justify-content: space-between; align-items: center;">
+                    <span>📚 Biblioteca de Modelos Judiciales (PDF / DOCX)</span>
+                    <span id="contadorModelosCAJ" style="background: #e2e8f0; color: #334155; padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;">Sin cargar</span>
+                </summary>
+
+                <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                        <input type="file" id="archivoModeloCAJ" accept=".pdf,.docx" style="flex: 1; min-width: 220px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px;">
+                        <button type="button" id="btnSubirModeloCAJ" onclick="subirModeloCAJ()" style="background: #102e51; color: #ffffff; border: none; border-radius: 6px; padding: 9px 14px; cursor: pointer; font-size: 0.84rem; font-weight: 600;">⬆️ Subir Modelo</button>
+                    </div>
+                    <div id="estadoSubidaModeloCAJ" style="font-size: 0.8rem; color: #475569; margin-top: 6px;">
+                        Sube plantillas en DOCX o PDF con texto seleccionable. Luego clasifícalas para dejarlas disponibles para todo el equipo.
+                    </div>
+
+                    <div id="contenedorPendientesModelosCAJ" style="display: none; margin-top: 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px;">
+                        <div style="font-weight: 700; color: #92400e; font-size: 0.84rem; margin-bottom: 8px;">🟡 Pendientes de clasificación humana</div>
+                        <div id="listaPendientesModelosCAJ"></div>
+                    </div>
+
+                    <div style="margin-top: 12px;">
+                        <div style="font-weight: 700; color: #0f172a; font-size: 0.84rem; margin-bottom: 6px;">🟢 Modelos disponibles</div>
+                        <div id="listaDisponiblesModelosCAJ" style="font-size: 0.84rem; color: #64748b;">Cargando biblioteca de modelos...</div>
+                    </div>
                 </div>
-                <button class="btn btn-primary" style="margin-top: 0; width: auto; padding: 10px 20px;" onclick="procesarCasoCompleto()">⚖️ Generar Dictamen y Escrito</button>
+            </details>
+
+            <!-- CONFIGURACIÓN DE REDACCIÓN CON IA -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-bottom: 12px;">
+                <div>
+                    <label>Actuación rápida (opcional):</label>
+                    <select id="presetTipoEscrito" onchange="aplicarPresetTipoEscritoCAJ(this.value)" style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff;">
+                        <option value="">-- Personalizado --</option>
+                        <option value="Demanda">Demanda</option>
+                        <option value="Contestación de Demanda">Contestación de Demanda</option>
+                        <option value="Contestación de Demanda y Demanda Reconvencional">Contestación y Reconvención</option>
+                        <option value="Excepciones Dilatorias">Excepciones Dilatorias</option>
+                        <option value="Réplica / Dúplica">Réplica / Dúplica</option>
+                        <option value="Incidente">Incidente</option>
+                        <option value="Téngase Presente / Escrito de Trámite">Téngase Presente / Trámite</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label>Tipo de Escrito a Confeccionar:</label>
+                    <input type="text" id="tipoEscrito" placeholder="Ej: Contestación de Demanda de Alimentos / Demanda Laboral">
+                </div>
+
+                <div>
+                    <label>Modelo Base Preconcebido (opcional):</label>
+                    <select id="selectModeloCAJ" style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff;">
+                        <option value="">-- Sin modelo (redacción libre CAJ) --</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- ESCRITO BASE / DEMANDA CONTRARIA -->
+            <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 12px;">
+                <label style="font-weight: 700; color: #0f172a; display: block; margin-bottom: 6px;">📄 Demanda o Escrito Base a Responder (opcional):</label>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px;">
+                    <input type="file" id="archivoEscritoBaseCAJ" accept=".pdf,.docx" style="flex: 1; min-width: 220px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px;">
+                    <button type="button" onclick="limpiarArchivoEscritoBaseCAJ()" style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569; border-radius: 6px; padding: 7px 10px; cursor: pointer; font-size: 0.8rem;">✖️ Quitar archivo</button>
+                </div>
+                <textarea id="escritoBaseTextoCAJ" rows="4" style="width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; font-size: 0.86rem; resize: vertical;" placeholder="Opcional: pega aquí el texto de la demanda contraria, resolución o indicaciones adicionales para que la IA la controvierta punto por punto..."></textarea>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                <div id="estadoGeneracionCAJ" style="font-size: 0.82rem; color: #475569;"></div>
+                <button type="button" id="btnGenerarEscritoCAJ" class="btn btn-primary" style="margin-top: 0; width: auto; padding: 10px 20px;" onclick="procesarCasoCompleto()">⚖️ Generar Dictamen y Escrito</button>
             </div>
 
             <div style="margin-top: 15px;">
@@ -1045,7 +1110,10 @@ body > header small {
             </div>
 
             <div style="margin-top: 15px;">
-                <h4 style="font-size: 13px; color: var(--primary);">2. Borrador de Escrito para Tribunal (OJV):</h4>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                    <h4 style="font-size: 13px; color: var(--primary); margin: 0;">2. Borrador de Escrito para Tribunal (OJV):</h4>
+                    <button type="button" onclick="copiarResultadoEscritoCAJ()" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">📋 Copiar escrito</button>
+                </div>
                 <div class="result-box" id="resultadoEscrito">El escrito formal aparecerá aquí...</div>
             </div>
         </div>
@@ -1822,32 +1890,431 @@ body > header small {
         }
     }
 
+    // BIBLIOTECA DE MODELOS JUDICIALES Y REDACCIÓN ASISTIDA CAJ
+    let modelosDisponiblesCAJ = [];
+    let modelosPendientesCAJ = [];
+    let bibliotecaModelosCargadaCAJ = false;
+
+    function aplicarPresetTipoEscritoCAJ(valor) {
+        if (!valor) return;
+        const inputTipo = document.getElementById('tipoEscrito');
+        if (inputTipo) {
+            inputTipo.value = valor;
+        }
+    }
+
+    function limpiarArchivoEscritoBaseCAJ() {
+        const input = document.getElementById('archivoEscritoBaseCAJ');
+        if (input) {
+            input.value = '';
+        }
+    }
+
+    async function copiarResultadoEscritoCAJ() {
+        const caja = document.getElementById('resultadoEscrito');
+        const texto = caja ? String(caja.textContent || '').trim() : '';
+        if (!texto || texto === 'El escrito formal aparecerá aquí...') {
+            alert('Aún no hay un borrador de escrito generado para copiar.');
+            return;
+        }
+
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(texto);
+            } else {
+                const area = document.createElement('textarea');
+                area.value = texto;
+                document.body.appendChild(area);
+                area.select();
+                document.execCommand('copy');
+                document.body.removeChild(area);
+            }
+            const estado = document.getElementById('estadoGeneracionCAJ');
+            if (estado) {
+                estado.style.color = '#047857';
+                estado.textContent = '✅ Borrador de escrito copiado al portapapeles.';
+            }
+        } catch (e) {
+            alert('No se pudo copiar automáticamente: ' + e.message);
+        }
+    }
+
+    async function cargarBibliotecaModelosCAJ(forzar = false) {
+        if (bibliotecaModelosCargadaCAJ && !forzar) return;
+
+        const contador = document.getElementById('contadorModelosCAJ');
+        const listaDisponibles = document.getElementById('listaDisponiblesModelosCAJ');
+        if (contador) contador.textContent = 'Cargando...';
+
+        try {
+            const [resDisp, resPend] = await Promise.all([
+                fetch(`${API_BASE}/modelos`),
+                fetch(`${API_BASE}/modelos/pendientes`)
+            ]);
+
+            const dataDisp = await resDisp.json();
+            const dataPend = await resPend.json();
+
+            if (!resDisp.ok || !dataDisp.ok) {
+                throw new Error(dataDisp.error || 'No se pudieron cargar los modelos disponibles');
+            }
+            if (!resPend.ok || !dataPend.ok) {
+                throw new Error(dataPend.error || 'No se pudieron cargar los modelos pendientes');
+            }
+
+            modelosDisponiblesCAJ = Array.isArray(dataDisp.modelos) ? dataDisp.modelos : [];
+            modelosPendientesCAJ = Array.isArray(dataPend.modelos) ? dataPend.modelos : [];
+            bibliotecaModelosCargadaCAJ = true;
+
+            renderizarBibliotecaModelosCAJ();
+        } catch (e) {
+            if (contador) contador.textContent = 'Error al cargar';
+            if (listaDisponibles) {
+                listaDisponibles.textContent = 'Error cargando modelos: ' + e.message;
+            }
+            console.error('[MODELOS CAJ]', e);
+        }
+    }
+
+    function renderizarBibliotecaModelosCAJ() {
+        const contador = document.getElementById('contadorModelosCAJ');
+        const contenedorPendientes = document.getElementById('contenedorPendientesModelosCAJ');
+        const listaPendientes = document.getElementById('listaPendientesModelosCAJ');
+        const listaDisponibles = document.getElementById('listaDisponiblesModelosCAJ');
+        const selectModelo = document.getElementById('selectModeloCAJ');
+
+        if (contador) {
+            const textoPend = modelosPendientesCAJ.length > 0
+                ? ` · ${modelosPendientesCAJ.length} pendiente(s)`
+                : '';
+            contador.textContent = `${modelosDisponiblesCAJ.length} disponible(s)${textoPend}`;
+        }
+
+        if (selectModelo) {
+            const valorPrevio = selectModelo.value;
+            selectModelo.innerHTML = '';
+
+            const optVacio = document.createElement('option');
+            optVacio.value = '';
+            optVacio.textContent = '-- Sin modelo (redacción libre CAJ) --';
+            selectModelo.appendChild(optVacio);
+
+            modelosDisponiblesCAJ.forEach((m) => {
+                const opt = document.createElement('option');
+                opt.value = m.id;
+                opt.textContent = `[${m.tipo || 'Modelo'}] ${m.titulo || m.nombre} (${m.formato || ''})`;
+                selectModelo.appendChild(opt);
+            });
+
+            if (valorPrevio && modelosDisponiblesCAJ.some((m) => m.id === valorPrevio)) {
+                selectModelo.value = valorPrevio;
+            }
+        }
+
+        if (contenedorPendientes && listaPendientes) {
+            listaPendientes.innerHTML = '';
+            if (modelosPendientesCAJ.length === 0) {
+                contenedorPendientes.style.display = 'none';
+            } else {
+                contenedorPendientes.style.display = 'block';
+                modelosPendientesCAJ.forEach((m) => {
+                    const fila = document.createElement('div');
+                    fila.style.cssText = 'background:#ffffff;border:1px solid #fcd34d;border-radius:8px;padding:8px;margin-bottom:8px;display:flex;flex-direction:column;gap:6px;';
+
+                    const encabezado = document.createElement('div');
+                    encabezado.style.cssText = 'font-size:0.82rem;font-weight:700;color:#78350f;';
+                    encabezado.textContent = `📄 ${m.nombre} (${m.formato || ''})`;
+                    fila.appendChild(encabezado);
+
+                    const controles = document.createElement('div');
+                    controles.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;';
+
+                    const inputTipo = document.createElement('input');
+                    inputTipo.type = 'text';
+                    inputTipo.placeholder = 'Tipo (ej: Contestación, Demanda Alimentos)';
+                    inputTipo.style.cssText = 'flex:1;min-width:170px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.8rem;';
+
+                    const inputTitulo = document.createElement('input');
+                    inputTitulo.type = 'text';
+                    inputTitulo.value = (m.titulo || m.nombre || '').replace(/\.(pdf|docx)$/i, '');
+                    inputTitulo.placeholder = 'Título descriptivo del modelo';
+                    inputTitulo.style.cssText = 'flex:1;min-width:190px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.8rem;';
+
+                    const btnClasificar = document.createElement('button');
+                    btnClasificar.type = 'button';
+                    btnClasificar.textContent = '✅ Habilitar';
+                    btnClasificar.style.cssText = 'background:#059669;color:#ffffff;border:none;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:0.78rem;font-weight:600;';
+                    btnClasificar.addEventListener('click', () => {
+                        clasificarModeloCAJ(m.id, inputTipo.value, inputTitulo.value, btnClasificar);
+                    });
+
+                    const btnBajar = document.createElement('button');
+                    btnBajar.type = 'button';
+                    btnBajar.textContent = '⬇️ Original';
+                    btnBajar.style.cssText = 'background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:0.78rem;';
+                    btnBajar.addEventListener('click', () => {
+                        descargarModeloCAJ(m.id, m.nombre);
+                    });
+
+                    controles.appendChild(inputTipo);
+                    controles.appendChild(inputTitulo);
+                    controles.appendChild(btnClasificar);
+                    controles.appendChild(btnBajar);
+                    fila.appendChild(controles);
+                    listaPendientes.appendChild(fila);
+                });
+            }
+        }
+
+        if (listaDisponibles) {
+            listaDisponibles.innerHTML = '';
+            if (modelosDisponiblesCAJ.length === 0) {
+                listaDisponibles.textContent = 'No hay modelos clasificados aún. Sube un DOCX o PDF y habilítalo arriba.';
+                return;
+            }
+
+            modelosDisponiblesCAJ.forEach((m) => {
+                const item = document.createElement('div');
+                item.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;padding:7px 10px;margin-bottom:6px;';
+
+                const info = document.createElement('div');
+                info.style.cssText = 'font-size:0.82rem;color:#0f172a;';
+                const badge = document.createElement('span');
+                badge.style.cssText = 'background:#dbeafe;color:#1e40af;font-weight:700;padding:2px 6px;border-radius:4px;margin-right:6px;font-size:0.75rem;';
+                badge.textContent = m.tipo || 'Modelo';
+                info.appendChild(badge);
+                info.appendChild(document.createTextNode(`${m.titulo || m.nombre} (${m.formato || ''})`));
+
+                const acciones = document.createElement('div');
+                acciones.style.cssText = 'display:flex;gap:6px;';
+
+                const btnUsar = document.createElement('button');
+                btnUsar.type = 'button';
+                btnUsar.textContent = '🎯 Usar';
+                btnUsar.style.cssText = 'background:#102e51;color:#ffffff;border:none;border-radius:5px;padding:4px 9px;cursor:pointer;font-size:0.76rem;font-weight:600;';
+                btnUsar.addEventListener('click', () => {
+                    const sel = document.getElementById('selectModeloCAJ');
+                    if (sel) sel.value = m.id;
+                    const estado = document.getElementById('estadoGeneracionCAJ');
+                    if (estado) {
+                        estado.style.color = '#1d4ed8';
+                        estado.textContent = `📌 Modelo seleccionado: ${m.titulo || m.nombre}`;
+                    }
+                });
+
+                const btnDescargar = document.createElement('button');
+                btnDescargar.type = 'button';
+                btnDescargar.textContent = '⬇️ Descargar';
+                btnDescargar.style.cssText = 'background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:5px;padding:4px 9px;cursor:pointer;font-size:0.76rem;';
+                btnDescargar.addEventListener('click', () => {
+                    descargarModeloCAJ(m.id, m.nombre);
+                });
+
+                acciones.appendChild(btnUsar);
+                acciones.appendChild(btnDescargar);
+                item.appendChild(info);
+                item.appendChild(acciones);
+                listaDisponibles.appendChild(item);
+            });
+        }
+    }
+
+    async function subirModeloCAJ() {
+        const input = document.getElementById('archivoModeloCAJ');
+        const btn = document.getElementById('btnSubirModeloCAJ');
+        const estado = document.getElementById('estadoSubidaModeloCAJ');
+        const archivo = input && input.files ? input.files[0] : null;
+
+        if (!archivo) {
+            alert('Seleccione un archivo PDF o DOCX para subir como modelo.');
+            return;
+        }
+
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Subiendo...';
+        }
+        if (estado) {
+            estado.style.color = '#1d4ed8';
+            estado.textContent = 'Validando y subiendo modelo a la biblioteca...';
+        }
+
+        try {
+            const formData = new FormData();
+            formData.append('archivo', archivo);
+
+            const res = await fetch(`${API_BASE}/modelos`, {
+                method: 'POST',
+                body: formData
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.ok) {
+                throw new Error(data.error || 'No se pudo subir el modelo');
+            }
+
+            if (input) input.value = '';
+            if (estado) {
+                estado.style.color = '#047857';
+                estado.textContent = '✅ Modelo subido. Ahora asígnale Tipo y Título abajo para habilitarlo.';
+            }
+
+            const detalles = document.getElementById('detallesBibliotecaModelos');
+            if (detalles) detalles.open = true;
+
+            await cargarBibliotecaModelosCAJ(true);
+        } catch (e) {
+            if (estado) {
+                estado.style.color = '#b91c1c';
+                estado.textContent = '❌ ' + e.message;
+            }
+            alert('Error al subir modelo: ' + e.message);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '⬆️ Subir Modelo';
+            }
+        }
+    }
+
+    async function clasificarModeloCAJ(modeloId, tipo, titulo, boton) {
+        const tipoLimpio = String(tipo || '').trim();
+        const tituloLimpio = String(titulo || '').trim();
+
+        if (!tipoLimpio || !tituloLimpio) {
+            alert('Debe indicar tanto el Tipo de escrito como el Título antes de habilitar el modelo.');
+            return;
+        }
+
+        if (boton) {
+            boton.disabled = true;
+            boton.textContent = '⏳ Guardando...';
+        }
+
+        try {
+            const res = await fetch(`${API_BASE}/modelos/${encodeURIComponent(modeloId)}/clasificar`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tipo: tipoLimpio, titulo: tituloLimpio })
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.ok) {
+                throw new Error(data.error || 'No se pudo clasificar el modelo');
+            }
+
+            await cargarBibliotecaModelosCAJ(true);
+
+            const selectModelo = document.getElementById('selectModeloCAJ');
+            if (selectModelo) {
+                selectModelo.value = modeloId;
+            }
+
+            const estado = document.getElementById('estadoSubidaModeloCAJ');
+            if (estado) {
+                estado.style.color = '#047857';
+                estado.textContent = `✅ Modelo "${tituloLimpio}" habilitado y seleccionado.`;
+            }
+        } catch (e) {
+            alert('Error al clasificar modelo: ' + e.message);
+            if (boton) {
+                boton.disabled = false;
+                boton.textContent = '✅ Habilitar';
+            }
+        }
+    }
+
+    async function descargarModeloCAJ(modeloId, nombreArchivo) {
+        try {
+            const res = await fetch(`${API_BASE}/modelos/${encodeURIComponent(modeloId)}/archivo`);
+            if (!res.ok) {
+                let mensaje = 'No se pudo descargar el modelo';
+                try {
+                    const errData = await res.json();
+                    if (errData.error) mensaje = errData.error;
+                } catch (_) {}
+                throw new Error(mensaje);
+            }
+
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const enlace = document.createElement('a');
+            enlace.href = url;
+            enlace.download = nombreArchivo || 'modelo_judicial';
+            document.body.appendChild(enlace);
+            enlace.click();
+            document.body.removeChild(enlace);
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+        } catch (e) {
+            alert('Error al descargar modelo: ' + e.message);
+        }
+    }
+
     // PROCESAR DICTAMEN Y ESCRITO
     async function procesarCasoCompleto() {
         if (!casoActivoId) return;
-        const btn = document.querySelector('#panelGeneracion button.btn-primary');
+        const btn = document.getElementById('btnGenerarEscritoCAJ') || document.querySelector('#panelGeneracion button.btn-primary');
+        const estado = document.getElementById('estadoGeneracionCAJ');
+
         if (btn) {
             btn.textContent = '⏳ Redactando con IA...';
             btn.disabled = true;
         }
+        if (estado) {
+            estado.style.color = '#1d4ed8';
+            estado.textContent = '⏳ Analizando antecedentes, modelo y escrito base con IA...';
+        }
 
-        const tipo = document.getElementById('tipoEscrito').value;
+        const tipo = String(document.getElementById('tipoEscrito')?.value || '').trim();
+        const modeloId = String(document.getElementById('selectModeloCAJ')?.value || '').trim();
+        const escritoBaseTexto = String(document.getElementById('escritoBaseTextoCAJ')?.value || '').trim();
+        const inputArchivoBase = document.getElementById('archivoEscritoBaseCAJ');
+        const archivoBase = inputArchivoBase && inputArchivoBase.files ? inputArchivoBase.files[0] : null;
 
         try {
+            const formData = new FormData();
+            formData.append('tipoEscrito', tipo);
+            if (modeloId) {
+                formData.append('modeloId', modeloId);
+            }
+            if (escritoBaseTexto) {
+                formData.append('escritoBaseTexto', escritoBaseTexto);
+            }
+            if (archivoBase) {
+                formData.append('archivoEscritoBase', archivoBase);
+            }
+
             const res = await fetch(`${API_BASE}/procesar/${casoActivoId}`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ tipoEscrito: tipo })
+                body: formData
             });
             const data = await res.json();
 
-            if (data.ok) {
+            if (res.ok && data.ok) {
                 document.getElementById('resultadoInforme').textContent = data.informe || 'Sin informe generado.';
                 document.getElementById('resultadoEscrito').textContent = data.escrito || 'Sin escrito generado.';
+                if (casoActivoData) {
+                    casoActivoData.informe_juridico = data.informe || '';
+                    casoActivoData.escrito_judicial = data.escrito || '';
+                }
+                if (estado) {
+                    estado.style.color = '#047857';
+                    estado.textContent = data.modeloUsado
+                        ? `✅ Dictamen y escrito generados usando el modelo "${data.modeloUsado}".`
+                        : '✅ Dictamen y escrito generados correctamente.';
+                }
             } else {
-                alert('Error al procesar: ' + data.error);
+                if (estado) {
+                    estado.style.color = '#b91c1c';
+                    estado.textContent = '❌ ' + (data.error || 'Error al procesar');
+                }
+                alert('Error al procesar: ' + (data.error || 'Error desconocido'));
             }
         } catch (e) {
+            if (estado) {
+                estado.style.color = '#b91c1c';
+                estado.textContent = '❌ Error de conexión: ' + e.message;
+            }
             alert('Error de conexión: ' + e.message);
         } finally {
             if (btn) {
@@ -1856,6 +2323,12 @@ body > header small {
             }
         }
     }
+
+    window.cargarBibliotecaModelosCAJ = cargarBibliotecaModelosCAJ;
+    window.subirModeloCAJ = subirModeloCAJ;
+    window.aplicarPresetTipoEscritoCAJ = aplicarPresetTipoEscritoCAJ;
+    window.limpiarArchivoEscritoBaseCAJ = limpiarArchivoEscritoBaseCAJ;
+    window.copiarResultadoEscritoCAJ = copiarResultadoEscritoCAJ;
 
     // CAJ_CONTROL_INTERNO_IA_V1
     async function controlarEntrevistaIA(accion) {
@@ -2690,6 +3163,10 @@ body > header small {
             boton.classList.toggle('activa', activa);
             boton.setAttribute('aria-pressed', String(activa));
         });
+
+        if (nombre === 'gestion' && typeof window.cargarBibliotecaModelosCAJ === 'function') {
+            window.cargarBibliotecaModelosCAJ(false);
+        }
     };
 
     if (document.readyState === 'loading') {

@@ -8,7 +8,7 @@ const pdfParse = require('pdf-parse');
 
 const MAX_BYTES = 15 * 1024 * 1024;
 
-async function validarModeloDocumental(buffer, nombreArchivo) {
+async function extraerTextoDesdeBuffer(buffer, nombreArchivo) {
     if (
         !Buffer.isBuffer(buffer) ||
         buffer.length === 0 ||
@@ -74,18 +74,31 @@ async function validarModeloDocumental(buffer, nombreArchivo) {
         }
     }
 
+    return {
+        formato: extension,
+        texto: String(texto || '').trim()
+    };
+}
+
+async function validarModeloDocumental(buffer, nombreArchivo) {
+    const { formato, texto } = await extraerTextoDesdeBuffer(
+        buffer,
+        nombreArchivo
+    );
+
     // Un documento escaneado puede carecer de texto
     // extraible; eso no significa necesariamente que
     // este corrupto. Se informa para posterior revision.
     return {
         valido: true,
-        formato: extension,
-        tieneTextoExtraible: texto.trim().length > 0,
-        caracteresExtraidos: texto.trim().length,
-        requiereRevision: texto.trim().length === 0
+        formato,
+        tieneTextoExtraible: texto.length > 0,
+        caracteresExtraidos: texto.length,
+        requiereRevision: texto.length === 0
     };
 }
 
 module.exports = {
-    validarModeloDocumental
+    validarModeloDocumental,
+    extraerTextoDesdeBuffer
 };
