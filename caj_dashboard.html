@@ -1007,11 +1007,11 @@ body > header small {
             <button class="btn btn-outline" style="margin-top: 8px; width: 100%; border-color: var(--primary-light); color: var(--primary);" onclick="guardarCambiosCausa()">💾 Guardar Correcciones de la Causa en BD</button>
         </div>
 
-        <!-- EVIDENCIA DOCUMENTAL Y ADJUNTOS -->
+<!-- EVIDENCIA DOCUMENTAL Y ADJUNTOS -->
         <div class="card" id="panelAdjuntos" style="display: none;">
-            <div class="card-title">
-                <span>📎 Evidencia Documental de la Causa</span>
-                <small style="color: #64748b;">(Se incorporan automáticamente al Primer Otrosí)</small>
+            <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <span>📎 Evidencia Documental de la Causa (WhatsApp + Dashboard)</span>
+                <small style="color: #64748b;">(Las imágenes se convierten automáticamente a PDF y se incorporan al Primer Otrosí)</small>
             </div>
 
             <div id="listaAdjuntos">
@@ -1019,9 +1019,12 @@ body > header small {
             </div>
 
             <div class="box-upload">
-                <input type="file" id="archivoAdjunto" accept=".pdf,image/*" style="margin-bottom: 8px;">
-                <p style="font-size: 11px; color: #64748b; margin-bottom: 8px;">Formatos aceptados: PDF, JPG, PNG (Contratos, Finiquitos, Certificados, Boletas)</p>
-                <button class="btn btn-success" style="width: 100%;" onclick="subirYAnalizarDocumento()">🔍 Subir y Analizar Documento con IA</button>
+                <label style="display: block; font-size: 0.82rem; font-weight: 700; color: #0f172a; margin-bottom: 6px;">Seleccionar uno o varios documentos de respaldo:</label>
+                <input type="file" id="archivoAdjunto" accept=".pdf,.docx,image/*" multiple style="margin-bottom: 8px; width: 100%; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px;">
+                <input type="text" id="notaContextoAdjunto" placeholder="Opcional: qué hecho acreditan estos documentos (ej. Liquidaciones de sueldo del demandado 2026)" style="width: 100%; box-sizing: border-box; margin-bottom: 8px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.84rem;">
+                <p style="font-size: 11px; color: #64748b; margin-bottom: 8px;">Formatos aceptados: PDF, Word (.docx), JPG, PNG, WEBP. Puedes seleccionar múltiples archivos a la vez; las fotografías se convierten a PDF para OJV.</p>
+                <button type="button" id="btnSubirAdjuntosCAJ" class="btn btn-success" style="width: 100%;" onclick="subirYAnalizarDocumento()">🔍 Subir, Convertir a PDF y Analizar con IA</button>
+                <div id="estadoSubidaAdjuntosCAJ" style="font-size: 0.8rem; color: #475569; margin-top: 6px;"></div>
             </div>
         </div>
 
@@ -1030,6 +1033,17 @@ body > header small {
             <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                 <span>⚖️ Asesoría Forense y Redacción Judicial</span>
                 <button type="button" onclick="cargarBibliotecaModelosCAJ(true)" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 0.8rem; font-weight: 600;">🔄 Actualizar modelos</button>
+            </div>
+
+            <!-- RESUMEN CONSOLIDADO DE ANTECEDENTES DOCUMENTALES DEL EXPEDIENTE -->
+            <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 12px; margin-bottom: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px;">
+                    <span style="font-weight: 700; color: #14532d; font-size: 0.88rem;">🗂️ Antecedentes documentales que leerá la IA (WhatsApp + Dashboard)</span>
+                    <button type="button" onclick="activarPestanaCAJ('documentos')" style="background: #ffffff; border: 1px solid #86efac; color: #166534; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">➕ Adjuntar documentos</button>
+                </div>
+                <div id="resumenAntecedentesGestionCAJ" style="font-size: 0.82rem; color: #166534;">
+                    Sin documentos probatorios cargados aún en este expediente.
+                </div>
             </div>
 
             <!-- BIBLIOTECA COMPARTIDA DE MODELOS JUDICIALES -->
@@ -1110,9 +1124,13 @@ body > header small {
             </div>
 
             <div style="margin-top: 15px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
                     <h4 style="font-size: 13px; color: var(--primary); margin: 0;">2. Borrador de Escrito para Tribunal (OJV):</h4>
-                    <button type="button" onclick="copiarResultadoEscritoCAJ()" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">📋 Copiar escrito</button>
+                    <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                        <a id="enlaceUltimoGoogleDocCAJ" href="#" target="_blank" rel="noopener noreferrer" style="display: none; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 4px 10px; text-decoration: none; font-size: 0.78rem; font-weight: 600;">🔗 Ver último Google Doc</a>
+                        <button type="button" id="btnAbrirGoogleDocsCAJ" onclick="abrirEnGoogleDocsCAJ()" style="background: #1d4ed8; border: 1px solid #1e40af; color: #ffffff; border-radius: 6px; padding: 4px 11px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">📄 Abrir en Google Docs</button>
+                        <button type="button" onclick="copiarResultadoEscritoCAJ()" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">📋 Copiar escrito</button>
+                    </div>
                 </div>
                 <div class="result-box" id="resultadoEscrito">El escrito formal aparecerá aquí...</div>
             </div>
@@ -1633,8 +1651,12 @@ body > header small {
 
         renderizarAdjuntos(caso.documentos_probatorios || [], caso.id);
 
+        
         document.getElementById('resultadoInforme').textContent = caso.informe_juridico || caso.analisis_juridico || 'El dictamen aparecerá aquí...';
         document.getElementById('resultadoEscrito').textContent = caso.escrito_judicial || caso.escrito_borrador || 'El escrito formal aparecerá aquí...';
+        if (typeof actualizarEnlaceGoogleDocCAJ === 'function') {
+            actualizarEnlaceGoogleDocCAJ(caso.google_doc_url || '');
+        }
     }
 
     // CAJ_VER_DESCARGAR_ADJUNTOS_V1
@@ -1647,7 +1669,7 @@ body > header small {
             .replace(/'/g, '&#39;');
     }
 
-    async function abrirAdjuntoCAJ(idCaso, index, descargar = false) {
+    async function abrirAdjuntoCAJ(idCaso, index, descargar = false, formato = '') {
         if (!idCaso) return;
 
         let ventana = null;
@@ -1661,7 +1683,11 @@ body > header small {
         }
 
         try {
-            const url = `${API_BASE}/casos/${encodeURIComponent(idCaso)}/adjuntos/${index}${descargar ? '?descargar=1' : ''}`;
+            const params = new URLSearchParams();
+            if (descargar) params.set('descargar', '1');
+            if (formato) params.set('formato', formato);
+            const query = params.toString();
+            const url = `${API_BASE}/casos/${encodeURIComponent(idCaso)}/adjuntos/${index}${query ? `?${query}` : ''}`;
             const res = await fetch(url);
 
             if (!res.ok) {
@@ -1723,8 +1749,51 @@ body > header small {
         }
     }
 
-    // RENDERIZAR ADJUNTOS CON GLOSA Y BADGE NUMERADO
+function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
+        const resumenCont = document.getElementById('resumenAntecedentesGestionCAJ');
+        if (!resumenCont) return;
+
+        const lista = Array.isArray(adjuntos) ? adjuntos : [];
+        if (lista.length === 0) {
+            resumenCont.innerHTML = 'Sin documentos probatorios cargados aún en este expediente. Puedes adjuntar PDFs, Word (.docx) o fotos en la pestaña <strong>📎 Documentos</strong>.';
+            return;
+        }
+
+        let totalWhatsApp = 0;
+        let totalDashboard = 0;
+        let totalPdfListos = 0;
+
+        const itemsHtml = lista.map((adj, idx) => {
+            let d = adj;
+            if (typeof adj === 'string' && adj.startsWith('{')) {
+                try { d = JSON.parse(adj); } catch (_) {}
+            }
+            const origen = String(d?.origen || (d?.id_whatsapp ? 'whatsapp' : 'dashboard')).toLowerCase();
+            if (origen === 'whatsapp') totalWhatsApp++;
+            else totalDashboard++;
+
+            if (d?.storage_path_pdf || String(d?.mime_type || d?.tipo_documento || '').toLowerCase() === 'application/pdf') {
+                totalPdfListos++;
+            }
+
+            const nombre = escaparHtmlAdjuntoCAJ(d?.nombre_archivo || d?.nombreArchivo || d?.nombre || `Documento #${idx + 1}`);
+            const tipo = escaparHtmlAdjuntoCAJ(d?.tipo_documento || d?.tipo || 'Documento');
+            const badgeOrigen = origen === 'whatsapp' ? '📱 WhatsApp' : '💻 Dashboard';
+            return `<li style="margin-bottom: 3px;"><strong>#${idx + 1} [${badgeOrigen}]</strong> ${nombre} <em>(${tipo})</em></li>`;
+        }).join('');
+
+        resumenCont.innerHTML = `
+            <div style="margin-bottom: 6px;">
+                <strong>${lista.length} documento(s) integrado(s):</strong> ${totalWhatsApp} desde WhatsApp · ${totalDashboard} desde Dashboard · ${totalPdfListos} disponible(s) en PDF.
+            </div>
+            <ul style="margin: 0; padding-left: 18px; color: #14532d;">${itemsHtml}</ul>
+        `;
+    }
+
+    // RENDERIZAR ADJUNTOS CON GLOSA, ORIGEN Y CONVERSIÓN A PDF
     function renderizarAdjuntos(adjuntos, idCaso) {
+        actualizarResumenAntecedentesGestionCAJ(adjuntos);
+
         const cont = document.getElementById('listaAdjuntos') || document.getElementById('lista-adjuntos');
         if (!cont) return;
         if (!adjuntos || adjuntos.length === 0) {
@@ -1740,22 +1809,35 @@ body > header small {
             const nombre = escaparHtmlAdjuntoCAJ(d.nombre_archivo || d.nombreArchivo || d.nombre || d.filename || ('Documento #' + (idx + 1)));
             const glosa = escaparHtmlAdjuntoCAJ(d.resumen_probatorio || d.glosa_para_otrosi || d.glosaOtrosi || d.resumen || '');
             const tipo = escaparHtmlAdjuntoCAJ(d.tipo_documento || d.tipo || 'Documento Probatorio');
-            const tieneArchivo = Boolean(d && (d.storage_path || d.storage_path_optimizado));
+            const origen = String(d.origen || (d.id_whatsapp ? 'whatsapp' : 'dashboard')).toLowerCase();
+            const badgeOrigen = origen === 'whatsapp'
+                ? '<span style="background: #dcfce7; color: #166534; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600;">📱 WhatsApp</span>'
+                : '<span style="background: #e0f2fe; color: #075985; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600;">💻 Dashboard</span>';
+
+            const tienePdfConvertido = Boolean(d && d.convertido_a_pdf && d.storage_path_pdf);
+            const badgePdf = tienePdfConvertido
+                ? '<span style="background: #fef3c7; color: #92400e; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600;">PDF listo OJV</span>'
+                : '';
+
+            const tieneArchivo = Boolean(d && (d.storage_path || d.storage_path_pdf || d.storage_path_optimizado));
             const botonesArchivo = idCaso
                 ? (tieneArchivo
                     ? `
-                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, false)" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Ver documento">👁️ Ver</button>
-                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true)" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Descargar documento">⬇️ Descargar</button>
+                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, false)" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Ver documento original">👁️ Ver</button>
+                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true)" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Descargar archivo original">⬇️ Original</button>
+                        ${tienePdfConvertido ? `<button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true, 'pdf')" style="background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem; font-weight: 600;" title="Descargar versión convertida a PDF para OJV">📄 PDF</button>` : ''}
                       `
                     : `<span style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #64748b; border-radius: 6px; padding: 5px 8px; font-size: 0.75rem;" title="Registro antiguo sin archivo guardado en Storage">Solo glosa</span>`)
                 : '';
             return `
                 <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
                     <div style="min-width: 0; flex: 1;">
-                        <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px; flex-wrap: wrap;">
+                        <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 4px; flex-wrap: wrap;">
                             <span style="background: #059669; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 700;">Doc #${idx + 1}</span>
+                            ${badgeOrigen}
                             <span style="font-weight: 600; color: #0f172a; font-size: 0.9rem; word-break: break-word;">${nombre}</span>
                             <span style="background: #e2e8f0; color: #475569; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem;">${tipo}</span>
+                            ${badgePdf}
                         </div>
                         ${glosa ? `<div style="font-size: 0.83rem; color: #475569; margin-top: 4px; line-height: 1.4;">📄 <em>${glosa}</em></div>` : ''}
                     </div>
@@ -1768,20 +1850,33 @@ body > header small {
         }).join('');
     }
 
-    // SUBIR Y ANALIZAR DOCUMENTO CON IA
+    // SUBIR Y ANALIZAR UNO O MÚLTIPLES DOCUMENTOS CON IA
     async function subirYAnalizarDocumento() {
         if (!casoActivoId) return alert('Seleccione una causa primero.');
         const fileInput = document.getElementById('archivoAdjunto');
-        if (!fileInput || !fileInput.files[0]) return alert('Seleccione un documento primero.');
+        const notaInput = document.getElementById('notaContextoAdjunto');
+        const estado = document.getElementById('estadoSubidaAdjuntosCAJ');
+        const archivos = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
 
-        const archivo = fileInput.files[0];
+        if (archivos.length === 0) return alert('Seleccione uno o más documentos primero.');
+
         const formData = new FormData();
-        formData.append('documento', archivo);
+        for (const archivo of archivos) {
+            formData.append('documentos', archivo);
+        }
+        const notaContexto = notaInput ? String(notaInput.value || '').trim() : '';
+        if (notaContexto) {
+            formData.append('notaContexto', notaContexto);
+        }
 
-        const btn = document.querySelector('.box-upload button');
+        const btn = document.getElementById('btnSubirAdjuntosCAJ') || document.querySelector('.box-upload button');
         if (btn) {
-            btn.textContent = '⏳ Analizando con IA...';
+            btn.textContent = `⏳ Procesando ${archivos.length} archivo(s) con IA...`;
             btn.disabled = true;
+        }
+        if (estado) {
+            estado.style.color = '#1d4ed8';
+            estado.textContent = `Subiendo ${archivos.length} archivo(s), convirtiendo imágenes a PDF y extrayendo datos...`;
         }
 
         try {
@@ -1791,18 +1886,38 @@ body > header small {
             });
             const data = await res.json();
 
-            if (data.ok) {
-                alert('✅ Documento procesado y glosa probatoria extraída.');
+            if (res.ok && data.ok) {
+                const convertidos = Array.isArray(data.procesados)
+                    ? data.procesados.filter((p) => p.convertido_a_pdf).length
+                    : 0;
+                const avisoErrores = Array.isArray(data.errores) && data.errores.length > 0
+                    ? ` (${data.errores.length} con error)`
+                    : '';
+                const resumenMsg = `✅ ${data.totalProcesados} documento(s) procesado(s)${convertidos > 0 ? `, ${convertidos} convertido(s) a PDF` : ''}${avisoErrores}.`;
+
+                if (estado) {
+                    estado.style.color = '#047857';
+                    estado.textContent = resumenMsg;
+                }
                 fileInput.value = '';
+                if (notaInput) notaInput.value = '';
                 await cargarCasos();
             } else {
+                if (estado) {
+                    estado.style.color = '#b91c1c';
+                    estado.textContent = '❌ ' + (data.error || 'No se pudo procesar');
+                }
                 alert('❌ Error: ' + (data.error || 'No se pudo procesar'));
             }
         } catch (e) {
+            if (estado) {
+                estado.style.color = '#b91c1c';
+                estado.textContent = '❌ Error de red: ' + e.message;
+            }
             alert('Error: ' + e.message);
         } finally {
             if (btn) {
-                btn.textContent = '🔍 Subir y Analizar Documento con IA';
+                btn.textContent = '🔍 Subir, Convertir a PDF y Analizar con IA';
                 btn.disabled = false;
             }
         }
@@ -1910,6 +2025,108 @@ body > header small {
         }
     }
 
+   function actualizarEnlaceGoogleDocCAJ(url) {
+        const enlace = document.getElementById('enlaceUltimoGoogleDocCAJ');
+        if (!enlace) return;
+        const limpia = String(url || '').trim();
+        if (limpia && /^https?:\/\//i.test(limpia)) {
+            enlace.href = limpia;
+            enlace.style.display = 'inline-block';
+        } else {
+            enlace.href = '#';
+            enlace.style.display = 'none';
+        }
+    }
+
+    async function abrirEnGoogleDocsCAJ() {
+        if (!casoActivoId) {
+            alert('Seleccione un expediente primero.');
+            return;
+        }
+
+        const caja = document.getElementById('resultadoEscrito');
+        const texto = caja ? String(caja.textContent || '').trim() : '';
+        if (!texto || texto === 'El escrito formal aparecerá aquí...') {
+            alert('Aún no hay un borrador de escrito generado para abrir en Google Docs.');
+            return;
+        }
+
+        const btn = document.getElementById('btnAbrirGoogleDocsCAJ');
+        const estado = document.getElementById('estadoGeneracionCAJ');
+        const tipoEscrito = String(document.getElementById('tipoEscrito')?.value || '').trim();
+        const nombreUsuario = String(
+            casoActivoData?.usuario_nombre ||
+            casoActivoData?.usuario?.nombre ||
+            'Usuario CAJ'
+        ).trim();
+        const titulo = tipoEscrito
+            ? `${tipoEscrito} - ${nombreUsuario}`
+            : `Escrito Judicial CAJ - ${nombreUsuario}`;
+
+        // Abrir pestaña en el gesto directo del clic para evitar bloqueo de popups
+        const ventanaDoc = window.open('', '_blank');
+        if (ventanaDoc) {
+            ventanaDoc.document.title = 'Creando Documento de Google...';
+            ventanaDoc.document.body.innerHTML =
+                '<p style="font-family:sans-serif;padding:24px;color:#1e293b;">Generando escrito con formato judicial en Documentos de Google...</p>';
+        }
+
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Creando Google Doc...';
+        }
+        if (estado) {
+            estado.style.color = '#1d4ed8';
+            estado.textContent = '⏳ Creando documento en Google Drive y abriendo Google Docs...';
+        }
+
+        try {
+            const res = await fetch(`${API_BASE}/casos/${encodeURIComponent(casoActivoId)}/google-docs`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    titulo,
+                    contenido: texto
+                })
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.ok || !data.url) {
+                throw new Error(data.error || 'No se pudo crear el documento en Google Docs');
+            }
+
+            if (casoActivoData) {
+                casoActivoData.google_doc_url = data.url;
+            }
+            actualizarEnlaceGoogleDocCAJ(data.url);
+
+            if (estado) {
+                estado.style.color = '#047857';
+                estado.textContent = `✅ Escrito creado en Google Docs (${data.titulo || titulo}).`;
+            }
+
+            if (ventanaDoc && !ventanaDoc.closed) {
+                ventanaDoc.location.replace(data.url);
+            } else {
+                window.open(data.url, '_blank', 'noopener,noreferrer');
+            }
+        } catch (e) {
+            if (ventanaDoc && !ventanaDoc.closed) {
+                ventanaDoc.close();
+            }
+            if (estado) {
+                estado.style.color = '#b91c1c';
+                estado.textContent = '❌ ' + e.message;
+            }
+            alert('Error al abrir en Google Docs: ' + e.message);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '📄 Abrir en Google Docs';
+            }
+        }
+    }
+
     async function copiarResultadoEscritoCAJ() {
         const caja = document.getElementById('resultadoEscrito');
         const texto = caja ? String(caja.textContent || '').trim() : '';
@@ -1938,6 +2155,8 @@ body > header small {
             alert('No se pudo copiar automáticamente: ' + e.message);
         }
     }
+
+    window.abrirEnGoogleDocsCAJ = abrirEnGoogleDocsCAJ;
 
     async function cargarBibliotecaModelosCAJ(forzar = false) {
         if (bibliotecaModelosCargadaCAJ && !forzar) return;
@@ -1982,6 +2201,17 @@ body > header small {
         const listaPendientes = document.getElementById('listaPendientesModelosCAJ');
         const listaDisponibles = document.getElementById('listaDisponiblesModelosCAJ');
         const selectModelo = document.getElementById('selectModeloCAJ');
+
+        let usuarioActualCAJ = null;
+        try {
+            usuarioActualCAJ = JSON.parse(sessionStorage.getItem('caj_usuario') || 'null');
+        } catch (_) {}
+
+        const esCoordinadorCAJ = Boolean(
+            usuarioActualCAJ &&
+            (usuarioActualCAJ.rol === 'coordinador' ||
+                (Array.isArray(usuarioActualCAJ.roles) && usuarioActualCAJ.roles.includes('coordinador')))
+        );
 
         if (contador) {
             const textoPend = modelosPendientesCAJ.length > 0
@@ -2056,10 +2286,19 @@ body > header small {
                         descargarModeloCAJ(m.id, m.nombre);
                     });
 
+                    const btnEliminar = document.createElement('button');
+                    btnEliminar.type = 'button';
+                    btnEliminar.textContent = '🗑️ Eliminar';
+                    btnEliminar.style.cssText = 'background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:0.78rem;font-weight:600;';
+                    btnEliminar.addEventListener('click', () => {
+                        eliminarModeloCAJ(m.id, m.titulo || m.nombre, btnEliminar);
+                    });
+
                     controles.appendChild(inputTipo);
                     controles.appendChild(inputTitulo);
                     controles.appendChild(btnClasificar);
                     controles.appendChild(btnBajar);
+                    controles.appendChild(btnEliminar);
                     fila.appendChild(controles);
                     listaPendientes.appendChild(fila);
                 });
@@ -2086,7 +2325,7 @@ body > header small {
                 info.appendChild(document.createTextNode(`${m.titulo || m.nombre} (${m.formato || ''})`));
 
                 const acciones = document.createElement('div');
-                acciones.style.cssText = 'display:flex;gap:6px;';
+                acciones.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
 
                 const btnUsar = document.createElement('button');
                 btnUsar.type = 'button';
@@ -2112,6 +2351,19 @@ body > header small {
 
                 acciones.appendChild(btnUsar);
                 acciones.appendChild(btnDescargar);
+
+                const puedeEliminar = esCoordinadorCAJ || (usuarioActualCAJ && m.creadoPor === usuarioActualCAJ.id);
+                if (puedeEliminar) {
+                    const btnEliminar = document.createElement('button');
+                    btnEliminar.type = 'button';
+                    btnEliminar.textContent = '🗑️ Eliminar';
+                    btnEliminar.style.cssText = 'background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:5px;padding:4px 9px;cursor:pointer;font-size:0.76rem;font-weight:600;';
+                    btnEliminar.addEventListener('click', () => {
+                        eliminarModeloCAJ(m.id, m.titulo || m.nombre, btnEliminar);
+                    });
+                    acciones.appendChild(btnEliminar);
+                }
+
                 item.appendChild(info);
                 item.appendChild(acciones);
                 listaDisponibles.appendChild(item);
@@ -2224,7 +2476,7 @@ body > header small {
         }
     }
 
-    async function descargarModeloCAJ(modeloId, nombreArchivo) {
+   async function descargarModeloCAJ(modeloId, nombreArchivo) {
         try {
             const res = await fetch(`${API_BASE}/modelos/${encodeURIComponent(modeloId)}/archivo`);
             if (!res.ok) {
@@ -2249,6 +2501,51 @@ body > header small {
             alert('Error al descargar modelo: ' + e.message);
         }
     }
+
+    async function eliminarModeloCAJ(modeloId, nombreModelo, boton) {
+        const etiqueta = String(nombreModelo || 'este modelo').trim();
+        if (!confirm(`¿Seguro que deseas eliminar permanentemente el modelo "${etiqueta}" de la biblioteca?`)) {
+            return;
+        }
+
+        const textoOriginal = boton ? boton.textContent : '';
+        if (boton) {
+            boton.disabled = true;
+            boton.textContent = '⏳...';
+        }
+
+        try {
+            const res = await fetch(`${API_BASE}/modelos/${encodeURIComponent(modeloId)}`, {
+                method: 'DELETE'
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.ok) {
+                throw new Error(data.error || 'No se pudo eliminar el modelo');
+            }
+
+            const selectModelo = document.getElementById('selectModeloCAJ');
+            if (selectModelo && selectModelo.value === modeloId) {
+                selectModelo.value = '';
+            }
+
+            const estado = document.getElementById('estadoSubidaModeloCAJ');
+            if (estado) {
+                estado.style.color = '#047857';
+                estado.textContent = `🗑️ Modelo "${etiqueta}" eliminado de la biblioteca.`;
+            }
+
+            await cargarBibliotecaModelosCAJ(true);
+        } catch (e) {
+            alert('Error al eliminar modelo: ' + e.message);
+            if (boton) {
+                boton.disabled = false;
+                boton.textContent = textoOriginal || '🗑️ Eliminar';
+            }
+        }
+    }
+
+    window.eliminarModeloCAJ = eliminarModeloCAJ;
 
     // PROCESAR DICTAMEN Y ESCRITO
     async function procesarCasoCompleto() {

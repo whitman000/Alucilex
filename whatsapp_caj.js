@@ -46,6 +46,10 @@ const {
     guardarDocumentoCAJ
 } = require('./procesar_documentos_caj');
 
+const {
+    analizarDocumento
+} = require('./procesador_documentos');
+
 
 // ============================================================
 // ADMINISTRACION INDEPENDIENTE DE SESIONES
@@ -1541,16 +1545,49 @@ let version;
 
                     if (!vigente()) return;
 
-                    const documento = await guardarDocumentoCAJ({
+                    const nombreDocWhatsApp =
+                        archivoAdjunto.fileName ||
+                        `WhatsApp_${msgId}`;
+
+                    const documentoGuardado = await guardarDocumentoCAJ({
                         expedienteId,
                         sessionId,
                         mensajeId: msgId,
                         buffer: archivoBuffer,
                         mimeType,
-                        nombreArchivo:
-                            archivoAdjunto.fileName ||
-                            `WhatsApp_${msgId}`
+                        nombreArchivo: nombreDocWhatsApp
                     });
+
+                    if (!vigente()) return;
+
+                    let documento = {
+                        ...documentoGuardado,
+                        mime_type: mimeType,
+                        origen: 'whatsapp'
+                    };
+
+                    try {
+                        const analisis = await analizarDocumento(
+                            archivoBuffer,
+                            mimeType,
+                            nombreDocWhatsApp
+                        );
+                        documento = {
+                            ...documento,
+                            ...analisis,
+                            nombre_archivo: nombreDocWhatsApp,
+                            mime_type: mimeType,
+                            origen: 'whatsapp',
+                            clasificacion_ia: analisis.tipo_documento || 'analizado',
+                            estado_analisis: 'analizado'
+                        };
+                    } catch (errAnalisis) {
+                        console.error(
+                            '[CAJ DOCUMENTOS] Guardado sin análisis IA inmediato:',
+                            errAnalisis.message
+                        );
+                        documento.estado_analisis = 'pendiente_analisis';
+                    }
 
                     if (!vigente()) return;
 
@@ -1560,12 +1597,9 @@ let version;
                     );
 
                     console.log(
-                        `[CAJ DOCUMENTOS] Archivo guardado en expediente ${expedienteId}`
+                        `[CAJ DOCUMENTOS] Archivo guardado${documento.convertido_a_pdf ? ' y convertido a PDF' : ''} en expediente ${expedienteId}`
                     );
 
-                    // Evita enviar el binario al motor de texto.
-                    // El análisis jurídico del documento se hará
-                    // en una etapa posterior.
                     continue;
 
                 } catch (error) {

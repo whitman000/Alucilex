@@ -157,13 +157,44 @@ router.get('/:id/archivo', async (req, res) => {
         res.type(documento.mimeType);
         res.attachment(documento.nombre);
 
-        return res.send(documento.buffer);
+       return res.send(documento.buffer);
     } catch (error) {
         console.error('[MODELOS CAJ]', error.message);
 
         return res.status(404).json({
             ok: false,
             error: 'Modelo no disponible'
+        });
+    }
+});
+
+// 6. Eliminar un modelo de la biblioteca.
+router.delete('/:id', async (req, res) => {
+    try {
+        const esCoordinador = tieneRol(req.perfilCAJ, 'coordinador');
+        const eliminado = await biblioteca.eliminarModelo({
+            uid: req.usuarioFirebase.uid,
+            id: req.params.id,
+            esCoordinador
+        });
+
+        return res.json({
+            ok: true,
+            eliminado
+        });
+    } catch (error) {
+        console.error('[MODELOS CAJ]', error.message);
+
+        let status = 400;
+        if (error.message === 'Modelo no encontrado') {
+            status = 404;
+        } else if (error.message.includes('Solo un coordinador')) {
+            status = 403;
+        }
+
+        return res.status(status).json({
+            ok: false,
+            error: error.message || 'No se pudo eliminar el modelo'
         });
     }
 });

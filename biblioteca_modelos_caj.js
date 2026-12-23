@@ -4,12 +4,7 @@
 // Los modelos son comunes a los asesores autorizados.
 // La clasificacion definitiva siempre es humana.
 
-const crypto = require('crypto');
-const {
-    validarModeloDocumental,
-    extraerTextoDesdeBuffer
-} = require('./validar_modelos_caj');
-const { db, storageBucket } = require('./firebase_caj');
+
 
 const COLECCION = 'modelos_judiciales_caj';
 const LIMITE = 15 * 1024 * 1024;
@@ -301,36 +296,58 @@ async function descargarOriginal(id) {
         .file(rutaEsperada)
         .download();
 
-    return {
-        nombre: datos.nombre,
-        mimeType: datos.mimeType,
-        buffer
+     return {
+        id: documento.id,
+        titulo: datos.titulo || datos.nombre,
+        tipo: datos.tipo || 'Modelo Judicial',
+        formato: datos.formato,
+        texto: extraccion.texto || ''
     };
 }
 
-// 7. EXTRAER TEXTO DE UN MODELO PARA REDACCION ASISTIDA
-async function obtenerTextoModelo(id) {
+// 8. ELIMINAR UN MODELO DE STORAGE Y FIRESTORE
+async function eliminarModelo({
+    uid,
+    id,
+    esCoordinador = false
+}) {
     servicios();
 
-    const documento = await referencia(id).get();
+    const usuario = validarUid(uid);
+    const ref = referencia(id);
+    const documento = await ref.get();
 
     if (!documento.exists) {
         throw new Error('Modelo no encontrado');
     }
 
     const datos = documento.data();
-    const original = await descargarOriginal(id);
-    const extraccion = await extraerTextoDesdeBuffer(
-        original.buffer,
-        original.nombre
-    );
+
+    if (
+        datos.estado !== 'pendiente_clasificacion' &&
+        !esCoordinador &&
+        datos.creadoPor !== usuario
+    ) {
+        throw new Error(
+            'Solo un coordinador o el autor puede eliminar un modelo habilitado'
+        );
+    }
+
+    const rutaEsperada =
+        `modelos_judiciales_caj/${id}/original${datos.formato}`;
+
+    if (datos.storage_path === rutaEsperada) {
+        await storageBucket
+            .file(rutaEsperada)
+            .delete({ ignoreNotFound: true });
+    }
+
+    await ref.delete();
 
     return {
         id: documento.id,
-        titulo: datos.titulo || datos.nombre,
-        tipo: datos.tipo || 'Modelo Judicial',
-        formato: datos.formato,
-        texto: extraccion.texto || ''
+        nombre: datos.nombre,
+        titulo: datos.titulo || datos.nombre
     };
 }
 
@@ -341,5 +358,6 @@ module.exports = {
     listarPendientes,
     obtenerModelo,
     descargarOriginal,
-    obtenerTextoModelo
-};
+    obtenerTextoModelo,
+    eliminarModelo
+};   

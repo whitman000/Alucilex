@@ -755,7 +755,7 @@ app.post('/api/caj/procesar/:id', (req, res, next) => {
         console.log(`📝 Confeccionando escrito formal OJV (${tipoEscrito || 'Demanda'})...`);
         const escrito = await confeccionarEscritoJudicial(caso, tipoEscrito || 'Demanda', informe, opcionesRedaccion);
 
-        await actualizarDictamenYEscrito(id, informe, escrito);
+       await actualizarDictamenYEscrito(id, informe, escrito);
 
         res.json({
             ok: true,
@@ -769,24 +769,285 @@ app.post('/api/caj/procesar/:id', (req, res, next) => {
     }
 });
 
-// 4. Recepción de documentos adjuntos (PDFs o Imágenes)
+// 3B. Crear y abrir el borrador del escrito en Documentos de Google (Google Docs via Apps Script)
+app.post('/api/caj/casos/:id/google-docs', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const webAppUrl = String(process.env.GOOGLE_DOCS_WEBAPP_URL || '').trim();
+        const webAppToken = String(process.env.GOOGLE_DOCS_TOKEN || '').trim();
+
+        if (!webAppUrl || !webAppToken) {
+            return res.status(503).json({
+                ok: false,
+                error: 'Falta configurar GOOGLE_DOCS_WEBAPP_URL o GOOGLE_DOCS_TOKEN en las variables de entorno del servidor.'
+            });
+        }
+
+        const docRef = dbFirestore.collection('casos_caj').doc(id);
+        const docSnap = await docRef.get();
+        if (!docSnap.exists) {
+            return res.status(404).json({ ok: false, error: 'Expediente no encontrado' });
+        }
+
+        const caso = docSnap.data();
+        const contenido = String(
+            req.body?.contenido ||
+            caso.escrito_judicial ||
+            caso.escrito_borrador ||
+            ''
+        ).trim();
+
+        if (!contenido) {
+            return res.status(400).json({
+                ok: false,
+                error: 'El expediente aún no tiene un borrador de escrito generado para enviar a Google Docs.'
+            });
+        }
+
+        const nombreUsuario = String(
+            caso.usuario_nombre ||
+            caso.usuario?.nombre ||
+            'Usuario CAJ'
+        ).trim();
+        const materia = String(caso.materia || 'Judicial').trim();
+        const tituloPersonalizado = String(req.body?.titulo || '').trim();
+        const tituloFinal = tituloPersonalizado || `Escrito CAJ - ${nombreUsuario} (${materia})`;
+
+        console.log(`📄 Exportando borrador a Google Docs para expediente ${id}...`);
+
+        const respuestaGas = await fetch(webAppUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            redirect: 'follow',
+            body: JSON.stringify({
+                token: webAppToken,
+                titulo: tituloFinal,
+                contenido
+            })
+        });
+
+        const textoCrudo = await respuestaGas.text();
+        if (textoCrudo.trim().startsWith('<')) {
+            throw new Error(
+                'Google Apps Script devolvió una página HTML en lugar de JSON. Verifica que la Aplicación Web esté publicada con acceso para "Cualquier persona".'
+            );
+        }
+
+        let dataGas = null;
+        try {
+            dataGas = JSON.parse(textoCrudo);
+        } catch (_) {
+            throw new Error('Respuesta inválida recibida desde Google Apps Script.');
+        }
+
+        if (!respuestaGas.ok || !dataGas || !dataGas.ok || !dataGas.url) {
+            throw new Error(
+                (dataGas && dataGas.error) ||
+                `Google Apps Script rechazó la creación del documento (HTTP ${respuestaGas.status}).`
+            );
+        }
+
+        await docRef.update({
+            google_doc_url: dataGas.url,
+            google_doc_id: dataGas.docId || '',
+            google_doc_titulo: dataGas.titulo || tituloFinal,
+            google_doc_actualizado: new Date().toISOString()
+        });
+
+        return res.json({
+            ok: true,
+            url: dataGas.url,
+            docId: dataGas.docId || '',
+            titulo: dataGas.titulo || tituloFinal
+        });
+    } catch (error) {
+        console.error('❌ Error al exportar escrito a Google Docs:', error.message);
+        return res.status(500).json({
+            ok: false,
+            error: error.message || 'No se pudo generar el documento en Google Docs'
+        });
+    }
+});
+
+// 4. Recepción múltiple de documentos adjuntos (PDF, DOCX o Imágenes -> respaldo en Storage + PDF automático + análisis IA)
 app.post('/api/caj/adjuntos/:id', upload.any(), async (req, res) => {
     try {
         const { id } = req.params;
-        const archivo = req.file || (req.files && req.files[0]);
+        const archivos = Array.isArray(req.files) && req.files.length > 0
+            ? req.files
+            : (req.file ? [req.file] : []);
 
-        if (!archivo) {
+        if (archivos.length === 0) {
             return res.status(400).json({ ok: false, error: 'No se recibió ningún archivo' });
         }
 
-        console.log(`📎 Recibido archivo '${archivo.originalname}' (${archivo.mimetype}) para expediente ${id}`);
-        const infoDoc = await analizarDocumento(archivo.buffer, archivo.mimetype, archivo.originalname);
-        const resultado = await guardarDocumentoEnCaso(id, infoDoc);
+        const docSnap = await dbFirestore.collection('casos_caj').doc(id).get();
+        if (!docSnap.exists) {
+            return res.status(404).json({ ok: false, error: 'Expediente no encontrado' });
+        }
 
-        res.json({ ok: true, resultado });
+        const notaContexto = String(req.body?.notaContexto || '').trim();
+        const procesados = [];
+        const errores = [];
+
+        for (const archivo of archivos) {
+            try {
+                console.log(`📎 Recibido archivo '${archivo.originalname}' (${archivo.mimetype}) para expediente ${id}`);
+
+                const mensajeWebId = `web_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+                const metaStorage = await guardarDocumentoCAJ({
+                    expedienteId: id,
+                    sessionId: 'dashboard',
+                    mensajeId: mensajeWebId,
+                    buffer: archivo.buffer,
+                    mimeType: archivo.mimetype,
+                    nombreArchivo: archivo.originalname
+                });
+
+                let registroFinal = {
+                    ...metaStorage,
+                    mime_type: archivo.mimetype,
+                    nombre_archivo: archivo.originalname,
+                    origen: 'dashboard',
+                    nota_asesor: notaContexto
+                };
+
+                try {
+                    const infoDoc = await analizarDocumento(
+                        archivo.buffer,
+                        archivo.mimetype,
+                        archivo.originalname,
+                        notaContexto
+                    );
+                    registroFinal = {
+                        ...registroFinal,
+                        ...infoDoc,
+                        nombre_archivo: archivo.originalname,
+                        mime_type: archivo.mimetype,
+                        origen: 'dashboard',
+                        nota_asesor: notaContexto,
+                        clasificacion_ia: infoDoc.tipo_documento || 'analizado',
+                        estado_analisis: 'analizado'
+                    };
+                } catch (errIA) {
+                    console.error(`⚠️ Archivo '${archivo.originalname}' guardado en Storage sin análisis IA:`, errIA.message);
+                    registroFinal.tipo_documento = 'Documento Adjunto';
+                    registroFinal.resumen_probatorio = notaContexto || 'Archivo guardado en Storage (análisis IA pendiente).';
+                    registroFinal.glosa_para_otrosi = `Documento "${archivo.originalname}" acompañado por la parte.`;
+                    registroFinal.estado_analisis = 'error_analisis';
+                }
+
+                await guardarDocumentoEnCaso(id, registroFinal);
+                procesados.push({
+                    nombre: archivo.originalname,
+                    tipo_documento: registroFinal.tipo_documento,
+                    convertido_a_pdf: Boolean(registroFinal.convertido_a_pdf),
+                    estado_analisis: registroFinal.estado_analisis
+                });
+            } catch (errArchivo) {
+                console.error(`❌ Error procesando '${archivo.originalname}':`, errArchivo.message);
+                errores.push({
+                    nombre: archivo.originalname,
+                    error: errArchivo.message
+                });
+            }
+        }
+
+        if (procesados.length === 0) {
+            return res.status(400).json({
+                ok: false,
+                error: errores[0]?.error || 'No se pudo procesar ningún archivo',
+                errores
+            });
+        }
+
+        res.json({
+            ok: true,
+            totalProcesados: procesados.length,
+            procesados,
+            errores
+        });
     } catch (error) {
         console.error('Error al procesar adjunto:', error);
         res.status(500).json({ ok: false, error: error.message });
+    }
+});
+
+// 4B. Ver o descargar documento adjunto (original o versión convertida a PDF con ?formato=pdf)
+app.get('/api/caj/casos/:id/adjuntos/:index', async (req, res) => {
+    try {
+        if (!storageBucket) {
+            return res.status(503).json({ ok: false, error: 'Firebase Storage no configurado' });
+        }
+
+        const { id, index } = req.params;
+        const idx = parseInt(index, 10);
+        const descargar = req.query.descargar === '1';
+        const formato = String(req.query.formato || '').trim().toLowerCase();
+
+        const docSnap = await dbFirestore.collection('casos_caj').doc(id).get();
+        if (!docSnap.exists) {
+            return res.status(404).json({ ok: false, error: 'Expediente no encontrado' });
+        }
+
+        const data = docSnap.data();
+        const adjuntos = Array.isArray(data.documentos_probatorios) ? data.documentos_probatorios : [];
+        if (Number.isNaN(idx) || idx < 0 || idx >= adjuntos.length) {
+            return res.status(404).json({ ok: false, error: 'Documento no encontrado' });
+        }
+
+        let adjunto = adjuntos[idx];
+        if (typeof adjunto === 'string' && adjunto.startsWith('{')) {
+            try { adjunto = JSON.parse(adjunto); } catch (_) {}
+        }
+
+        const pedirPdf = formato === 'pdf' && Boolean(adjunto?.storage_path_pdf);
+        const rutaStorage = pedirPdf
+            ? adjunto.storage_path_pdf
+            : (adjunto?.storage_path || adjunto?.storage_path_pdf || adjunto?.storage_path_optimizado || '');
+
+        if (!rutaStorage) {
+            return res.status(404).json({ ok: false, error: 'Este documento no tiene archivo respaldado en Storage' });
+        }
+
+        const prefijoExpediente = `expedientes/${String(id).replace(/[^a-zA-Z0-9_-]/g, '_')}/`;
+        if (!rutaStorage.startsWith(prefijoExpediente)) {
+            return res.status(403).json({ ok: false, error: 'Ruta de documento no autorizada' });
+        }
+
+        const archivoRef = storageBucket.file(rutaStorage);
+        const [existe] = await archivoRef.exists();
+        if (!existe) {
+            return res.status(404).json({ ok: false, error: 'Archivo no encontrado en Storage' });
+        }
+
+        const [metadata] = await archivoRef.getMetadata();
+        const [buffer] = await archivoRef.download();
+
+        let nombreBase = String(adjunto?.nombre_archivo || adjunto?.nombreArchivo || adjunto?.nombre || `documento_${idx + 1}`)
+            .replace(/[\r\n"]/g, '_')
+            .trim();
+
+        const contentType = pedirPdf
+            ? 'application/pdf'
+            : (metadata.contentType || adjunto?.mime_type || 'application/octet-stream');
+
+        if (pedirPdf && !nombreBase.toLowerCase().endsWith('.pdf')) {
+            nombreBase = `${nombreBase.replace(/\.[^.]+$/, '')}.pdf`;
+        }
+
+        const disposicion = descargar ? 'attachment' : 'inline';
+        res.setHeader('Content-Type', contentType);
+        res.setHeader(
+            'Content-Disposition',
+            `${disposicion}; filename="${encodeURIComponent(nombreBase)}"; filename*=UTF-8''${encodeURIComponent(nombreBase)}`
+        );
+        return res.send(buffer);
+    } catch (error) {
+        console.error('Error al entregar adjunto:', error.message);
+        return res.status(500).json({ ok: false, error: 'No se pudo obtener el documento' });
     }
 });
 
