@@ -4,7 +4,12 @@
 // Los modelos son comunes a los asesores autorizados.
 // La clasificacion definitiva siempre es humana.
 
-
+const crypto = require('crypto');
+const { db, storageBucket } = require('./firebase_caj');
+const {
+    validarModeloDocumental,
+    extraerTextoDesdeBuffer
+} = require('./validar_modelos_caj');
 
 const COLECCION = 'modelos_judiciales_caj';
 const LIMITE = 15 * 1024 * 1024;
@@ -296,7 +301,42 @@ async function descargarOriginal(id) {
         .file(rutaEsperada)
         .download();
 
-     return {
+    return {
+        nombre: datos.nombre,
+        mimeType: datos.mimeType || FORMATOS[datos.formato] || 'application/octet-stream',
+        buffer
+    };
+}
+
+// 7. EXTRAER TEXTO DE UN MODELO PARA REDACCION IA
+async function obtenerTextoModelo(id) {
+    servicios();
+
+    const documento = await referencia(id).get();
+
+    if (!documento.exists) {
+        throw new Error('Modelo no encontrado');
+    }
+
+    const datos = documento.data();
+
+    const rutaEsperada =
+        `modelos_judiciales_caj/${id}/original${datos.formato}`;
+
+    if (datos.storage_path !== rutaEsperada) {
+        throw new Error('Ruta de almacenamiento invalida');
+    }
+
+    const [buffer] = await storageBucket
+        .file(rutaEsperada)
+        .download();
+
+    const extraccion = await extraerTextoDesdeBuffer(
+        buffer,
+        datos.nombre
+    );
+
+    return {
         id: documento.id,
         titulo: datos.titulo || datos.nombre,
         tipo: datos.tipo || 'Modelo Judicial',
