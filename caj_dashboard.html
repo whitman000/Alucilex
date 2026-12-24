@@ -1212,6 +1212,87 @@ body > header small {
     }
 
     // CARGAR Y ACTUALIZAR LISTA DE CAUSAS
+    let ultimaFirmaCasosCAJ = '';
+    let sincronizandoCasosCAJ = false;
+
+    function calcularFirmaCasosCAJ(casos) {
+        if (!Array.isArray(casos)) return '';
+        return JSON.stringify(casos.map(c => ({
+            id: c.id,
+            nombre: obtenerNombreUnificadoCAJ(c) || '',
+            rut: c.usuario_rut || c.rut_titular || c.usuario?.rut || '',
+            contraparte: c.contraparte_nombre || (typeof c.contraparte === 'string' ? c.contraparte : c.contraparte?.nombre) || '',
+            materia: c.materia || '',
+            tribunal: c.tribunal || c.datos_causa?.tribunal || '',
+            resumen: c.resumen_atencion_ia || '',
+            etapa: c.estado_entrevista || c.etapa || '',
+            docs: Array.isArray(c.documentos_probatorios)
+                ? c.documentos_probatorios.map(d => ({
+                    n: d?.nombre_archivo || d?.nombreArchivo || d?.nombre || '',
+                    s: d?.storage_path || '',
+                    p: d?.storage_path_pdf || '',
+                    c: Boolean(d?.convertido_a_pdf)
+                }))
+                : []
+        })));
+    }
+
+    function renderizarListaCasosSidebar(casos) {
+        const contenedor = document.getElementById('listaCasos');
+        if (!contenedor) return;
+        contenedor.innerHTML = '';
+
+        if (casos.length === 0) {
+            contenedor.innerHTML = '<div style="font-size: 13px; color: #64748b; text-align: center; padding: 20px;">No hay causas registradas aún.</div>';
+            return;
+        }
+
+        casos.forEach(caso => {
+            const item = document.createElement('div');
+            item.className = 'case-item ' + (caso.id === casoActivoId ? 'active' : '');
+            // CAJ_OCULTAR_ID_VISUAL_V1
+            item.dataset.caseId = caso.id;
+            
+            let badgeClass = 'badge-familia';
+            const mat = (caso.materia || '').toLowerCase();
+            if (mat.includes('laboral')) badgeClass = 'badge-laboral';
+            else if (mat.includes('civil')) badgeClass = 'badge-civil';
+
+            const nombre = obtenerNombreUnificadoCAJ(caso) || 'Usuario S/N';
+            const rut = caso.usuario_rut || caso.rut_titular || caso.usuario?.rut || 'S/RUT';
+            const contraparte = caso.contraparte_nombre || (typeof caso.contraparte === 'string' ? caso.contraparte : caso.contraparte?.nombre) || 'Por determinar';
+            const tribunal = caso.tribunal || caso.datos_causa?.tribunal || 'CAJ Puente Alto';
+            const numDocs = Array.isArray(caso.documentos_probatorios) ? caso.documentos_probatorios.length : 0;
+
+            item.innerHTML = `
+                <div class="case-header">
+                    <strong style="color: #0f172a; font-size: 0.95rem;">${nombre}</strong>
+                    <div style="display: flex; gap: 6px; align-items: center;">
+                        <span class="badge ${badgeClass}">${caso.materia || 'General'}</span>
+                        <button class="btn btn-danger" style="padding: 2px 6px; font-size: 0.75rem;" title="Eliminar Causa" onclick="eliminarCausa('${caso.id}', event)">🗑️</button>
+                    </div>
+                </div>
+                <div class="case-meta" style="font-size: 0.82rem; color: #64748b; margin-top: 6px; line-height: 1.4;">
+                    <div><strong>RUT:</strong> ${rut}</div>
+                    <div><strong>Contraparte:</strong> ${contraparte}</div>
+                    <div><strong>Tribunal / Centro:</strong> ${tribunal} (${numDocs} adjuntos)</div>
+                </div>
+            `;
+            // CAJ_ESTADO_ENTREVISTA_VISUAL_V1
+            const estadoVisual = obtenerEstadoEntrevistaCAJ(caso);
+            const indicador = document.createElement('div');
+            indicador.textContent = estadoVisual.texto;
+            indicador.style.color = estadoVisual.color;
+            indicador.style.fontWeight = '600';
+            indicador.style.fontSize = '12px';
+            indicador.style.marginTop = '6px';
+            item.appendChild(indicador);
+
+            item.onclick = () => seleccionarCaso(caso);
+            contenedor.appendChild(item);
+        });
+    }
+
     async function cargarCasos() {
         const btnActualizar = document.querySelector('button[onclick="cargarCasos()"]');
         if (btnActualizar) btnActualizar.textContent = '⏳ Cargando...';
@@ -1221,63 +1302,12 @@ body > header small {
             const data = await res.json();
             
             const todosLosCasos = Array.isArray(data) ? data : (data.casos || []);
-        // CAJ_AISLAMIENTO_FINAL: la API ya filtra por UID del propietario;
-        // nunca volver a filtrar por nombre, telefono o id de postulante.
-        const casos = todosLosCasos;
+            // CAJ_AISLAMIENTO_FINAL: la API ya filtra por UID del propietario;
+            // nunca volver a filtrar por nombre, telefono o id de postulante.
+            const casos = todosLosCasos;
             listaCasosGlobal = casos;
-            const contenedor = document.getElementById('listaCasos');
-            if (!contenedor) return;
-            contenedor.innerHTML = '';
-
-            if (casos.length === 0) {
-                contenedor.innerHTML = '<div style="font-size: 13px; color: #64748b; text-align: center; padding: 20px;">No hay causas registradas aún.</div>';
-                return;
-            }
-
-            casos.forEach(caso => {
-                const item = document.createElement('div');
-                item.className = 'case-item ' + (caso.id === casoActivoId ? 'active' : '');
-                // CAJ_OCULTAR_ID_VISUAL_V1
-                item.dataset.caseId = caso.id;
-                
-                let badgeClass = 'badge-familia';
-                const mat = (caso.materia || '').toLowerCase();
-                if (mat.includes('laboral')) badgeClass = 'badge-laboral';
-                else if (mat.includes('civil')) badgeClass = 'badge-civil';
-
-                const nombre = obtenerNombreUnificadoCAJ(caso) || 'Usuario S/N';
-                const rut = caso.usuario_rut || caso.rut_titular || caso.usuario?.rut || 'S/RUT';
-                const contraparte = caso.contraparte_nombre || (typeof caso.contraparte === 'string' ? caso.contraparte : caso.contraparte?.nombre) || 'Por determinar';
-                const tribunal = caso.tribunal || caso.datos_causa?.tribunal || 'CAJ Puente Alto';
-                const numDocs = Array.isArray(caso.documentos_probatorios) ? caso.documentos_probatorios.length : 0;
-
-                item.innerHTML = `
-                    <div class="case-header">
-                        <strong style="color: #0f172a; font-size: 0.95rem;">${nombre}</strong>
-                        <div style="display: flex; gap: 6px; align-items: center;">
-                            <span class="badge ${badgeClass}">${caso.materia || 'General'}</span>
-                            <button class="btn btn-danger" style="padding: 2px 6px; font-size: 0.75rem;" title="Eliminar Causa" onclick="eliminarCausa('${caso.id}', event)">🗑️</button>
-                        </div>
-                    </div>
-                    <div class="case-meta" style="font-size: 0.82rem; color: #64748b; margin-top: 6px; line-height: 1.4;">
-                        <div><strong>RUT:</strong> ${rut}</div>
-                        <div><strong>Contraparte:</strong> ${contraparte}</div>
-                        <div><strong>Tribunal / Centro:</strong> ${tribunal} (${numDocs} adjuntos)</div>
-                    </div>
-                `;
-                // CAJ_ESTADO_ENTREVISTA_VISUAL_V1
-                const estadoVisual = obtenerEstadoEntrevistaCAJ(caso);
-                const indicador = document.createElement('div');
-                indicador.textContent = estadoVisual.texto;
-                indicador.style.color = estadoVisual.color;
-                indicador.style.fontWeight = '600';
-                indicador.style.fontSize = '12px';
-                indicador.style.marginTop = '6px';
-                item.appendChild(indicador);
-
-                item.onclick = () => seleccionarCaso(caso);
-                contenedor.appendChild(item);
-            });
+            ultimaFirmaCasosCAJ = calcularFirmaCasosCAJ(casos);
+            renderizarListaCasosSidebar(casos);
 
             if (casoActivoId) {
                 const causaRefrescada = casos.find(c => c.id === casoActivoId);
@@ -1290,6 +1320,57 @@ body > header small {
         } finally {
             if (btnActualizar) btnActualizar.textContent = '🔄 Actualizar';
         }
+    }
+
+    async function sincronizarCasosSilenciosoCAJ() {
+        if (document.hidden || sincronizandoCasosCAJ) return;
+        if (!sessionStorage.getItem('caj_usuario')) return;
+
+        sincronizandoCasosCAJ = true;
+        try {
+            const res = await fetch(`${API_BASE}/casos`);
+            if (!res.ok) return;
+            const data = await res.json();
+
+            const casos = Array.isArray(data) ? data : (data.casos || []);
+            const nuevaFirma = calcularFirmaCasosCAJ(casos);
+            if (nuevaFirma === ultimaFirmaCasosCAJ) return;
+
+            ultimaFirmaCasosCAJ = nuevaFirma;
+            listaCasosGlobal = casos;
+            renderizarListaCasosSidebar(casos);
+
+            if (casoActivoId) {
+                const causaRefrescada = casos.find(c => c.id === casoActivoId);
+                if (causaRefrescada) {
+                    casoActivoData = causaRefrescada;
+                    renderizarAdjuntos(causaRefrescada.documentos_probatorios || [], causaRefrescada.id);
+
+                    const resumenEl = document.getElementById('resumenAtencionIA');
+                    if (resumenEl) {
+                        resumenEl.textContent = causaRefrescada.resumen_atencion_ia || 'Sin resumen de esta etapa.';
+                    }
+
+                    const indicadorFicha = document.getElementById('estadoEntrevistaCAJ');
+                    if (indicadorFicha && typeof obtenerEstadoEntrevistaCAJ === 'function') {
+                        const estadoFicha = obtenerEstadoEntrevistaCAJ(causaRefrescada);
+                        indicadorFicha.textContent = estadoFicha.texto;
+                        indicadorFicha.style.color = estadoFicha.color;
+                    }
+                }
+            }
+        } catch (_) {
+            // Silencioso en segundo plano
+        } finally {
+            sincronizandoCasosCAJ = false;
+        }
+    }
+
+    if (!window.__intervaloSyncCasosCAJ) {
+        window.__intervaloSyncCasosCAJ = setInterval(sincronizarCasosSilenciosoCAJ, 7000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) sincronizarCasosSilenciosoCAJ();
+        });
     }
 
     // SELECCIONAR CASO Y DESPLEGAR INDIVIDUALIZACIÓN Y DOCUMENTOS

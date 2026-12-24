@@ -25,7 +25,8 @@ const {
     listarPostulantes, 
     buscarPostulantePorTelefono,
     validarAccesoPostulante,
-    db: dbFirestore 
+    db: dbFirestore,
+    storageBucket
 } = require('./firebase_caj');
 
 const { obtenerPerfilUsuario } = require('./usuarios_auth_caj');
