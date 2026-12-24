@@ -10,12 +10,17 @@ const MODELO_AUDIO_ENV = String(
     process.env.MODELO_TRANSCRIPCION_CAJ || ''
 ).trim();
 
-const MODELO_AUDIO_PRINCIPAL =
-    MODELO_AUDIO_ENV && !MODELO_AUDIO_ENV.includes('whisper')
-        ? MODELO_AUDIO_ENV
-        : 'google/gemini-2.5-flash';
+const MODELO_OBSOLETO =
+    !MODELO_AUDIO_ENV ||
+    MODELO_AUDIO_ENV.includes('whisper') ||
+    MODELO_AUDIO_ENV.includes('gemini-2.0') ||
+    MODELO_AUDIO_ENV.includes('gemini-2.5');
 
-const MODELO_AUDIO_RESPALDO = 'google/gemini-2.0-flash-001';
+const MODELO_AUDIO_PRINCIPAL = MODELO_OBSOLETO
+    ? 'google/gemini-4-hydrogen'
+    : MODELO_AUDIO_ENV;
+
+const MODELO_AUDIO_RESPALDO = 'google/gemini-4-neon';
 
 const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 
