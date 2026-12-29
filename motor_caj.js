@@ -531,6 +531,20 @@ Emite el dictamen forense completo con las Fases 1, 2 y 3.`;
     }
 }
 
+function limpiarTextoForenseCAJ(texto) {
+    return String(texto || '')
+        .replace(/\r\n/g, '\n')
+        .replace(/^```[a-zA-Z]*\s*/gm, '')
+        .replace(/```$/gm, '')
+        .replace(/^#{1,6}\s+/gm, '')
+        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+        .replace(/__([^_\n]+)__/g, '$1')
+        .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,;:)]|$)/g, '$1$2')
+        .replace(/^\s*[-*•]\s+/gm, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
 /**
  * PRODUCTO 2: Confecciona el Borrador Forense formal para la OJV (Fase 4)
  */
@@ -542,7 +556,7 @@ async function confeccionarEscritoJudicial(caso, tipoEscritoSolicitado, informeP
     const normativaVerificada = String(opciones.normativaVerificada || '').trim();
 
     const bloqueModeloPrompt = modelo && modelo.texto
-        ? `\nMODELO JURÍDICO PRECONCEBIDO OBLIGATORIO COMO ESTRUCTURA Y ESTILO (${modelo.tipo || 'Modelo'} - "${modelo.titulo || 'Plantilla'}"):\n"""\n${String(modelo.texto).trim().slice(0, 14000)}\n"""\n`
+        ? `\nPLANTILLA / MODELO JURÍDICO BASE OBLIGATORIO (${modelo.tipo || 'Modelo'} - "${modelo.titulo || 'Plantilla'}"):\n"""\n${String(modelo.texto).trim().slice(0, 14000)}\n"""\n`
         : '';
 
     const bloqueEscritoBasePrompt = escritoBase
@@ -553,24 +567,32 @@ async function confeccionarEscritoJudicial(caso, tipoEscritoSolicitado, informeP
         ? `\nNORMATIVA VIGENTE VERIFICADA DESDE BASE DE DATOS:\n"""\n${normativaVerificada.slice(0, 10000)}\n"""\n`
         : '';
 
-    const promptSistema = `Eres un Redactor Forense Senior de la Corporación de Asistencia Judicial (CAJ) en Chile.
-Tu misión es redactar la FASE 4: EL BORRADOR FORMAL DE ESCRITO JUDICIAL para ser ingresado electrónicamente a la Oficina Judicial Virtual (OJV) del Poder Judicial chileno.
+    const instruccionModeloObligatoria = modelo && modelo.texto
+        ? `2. FIDELIDAD ESTRICTA A LA PLANTILLA / MODELO BASE PROPORCIONADO:
+   - Toma el texto de PLANTILLA / MODELO JURÍDICO BASE OBLIGATORIO como molde exacto de diagramación, redacción ritual, encabezados, orden de secciones, numeración romana o arábiga, estilo de suma, fórmulas de petitorio y otrosíes.
+   - NO reescribas ni inventes una estructura distinta a la del modelo entregado: conserva literalmente sus cláusulas, frases rituales y encabezados, reemplazando únicamente los datos variables (nombres, RUT, domicilios, tribunal, RIT/RUC, fechas, montos, hechos y fundamentos concretos) por los antecedentes reales de este expediente.
+   - PROHIBICIÓN CRÍTICA DE CONTAMINACIÓN: Jamás dejes nombres, apellidos, RUT, domicilios, fechas, montos, RIT o hechos del caso antiguo que venían en el modelo.`
+        : `2. ESTRUCTURA FORENSE CHILENA ESTÁNDAR:
+   - Organiza el escrito con Suma formal completa (EN LO PRINCIPAL; PRIMER OTROSÍ; SEGUNDO OTROSÍ, etc.), encabezamiento ante el Tribunal competente, comparecencia completa, exposición ordenada de hechos (I. LOS HECHOS), fundamentos de derecho (II. EL DERECHO), petitorio líquido (POR TANTO / RUEGO A US.) y otrosíes.`;
 
-REGLAS DE CONFECCIÓN FORENSE ESTRICTAS:
+    const promptSistema = `Eres un Redactor Forense Senior de la Corporación de Asistencia Judicial (CAJ) en Chile.
+Tu misión es redactar el BORRADOR FORMAL DE ESCRITO JUDICIAL listo para ingresar en la Oficina Judicial Virtual (OJV) del Poder Judicial chileno.
+
+REGLAS DE FORMATO Y PRESENTACIÓN LIMPIA (OBLIGATORIAS):
+- TEXTO PLANO DE TRIBUNAL: Queda estrictamente prohibido usar sintaxis Markdown. NUNCA uses asteriscos (** o *), almohadillas (#), guiones bajos (__), viñetas con guiones, tablas ASCII ni bloques de código.
+- PROSA FORENSE CONTINUA: Redacta en párrafos formales continuos, sin paréntesis aclaratorios innecesarios, sin notas del asistente, sin introducciones previas ("Aquí tiene el escrito...") ni despedidas finales. Entrega única y exclusivamente el texto del escrito desde la suma hasta el último otrosí.
+- MAYÚSCULAS PARA TÍTULOS DE SECCIÓN: Usa MAYÚSCULAS sostenidas para los encabezados principales (EN LO PRINCIPAL, PRIMER OTROSÍ, S.J.L., I. LOS HECHOS, II. EL DERECHO, POR TANTO, RUEGO A US.) en lugar de asteriscos o símbolos.
+
+REGLAS DE CONFECCIÓN PROCESAL ESTRICTAS:
 1. CALIDAD PROCESAL Y COHERENCIA CON EL TIPO DE ESCRITO:
    - Ajusta la redacción exactamente al tipo de escrito solicitado (ej. Demanda, Contestación de Demanda, Excepciones, Réplica, Dúplica, Incidente o Téngase Presente).
    - Nuestro usuario patrocinado por la CAJ es: ${caso.usuario_nombre || caso.usuario?.nombre || 'el usuario indicado en el expediente'}. Si el escrito es una Contestación o defensa frente a un escrito base acompañado, redacta en calidad de DEMANDADO / REQUERIDO controvirtiendo los hechos y peticiones de la contraparte.
-2. USO DEL MODELO PRECONCEBIDO (SI SE PROPORCIONA):
-   - Sigue rigurosamente la estructura formal, orden de capítulos, estilo forense, redacción de suma, petitorio y otrosíes del MODELO JURÍDICO PRECONCEBIDO.
-   - PROHIBICIÓN CRÍTICA DE CONTAMINACIÓN: Jamás copies nombres, apellidos, RUT, domicilios, fechas, montos, RIT o hechos del caso antiguo que vengan dentro del texto del modelo. Reemplaza todos los datos variables únicamente con los antecedentes reales de este expediente y del escrito base acompañado.
+${instruccionModeloObligatoria}
 3. CONTROVERSIA DEL ESCRITO BASE / DEMANDA CONTRARIA (SI SE PROPORCIONA):
    - Hazte cargo ordenadamente de cada hecho, monto y pretensión expuesta en el escrito contrario, negando lo improcedente, precisando los hechos reales de nuestro patrocinado y fundamentando el rechazo o acogimiento parcial según corresponda.
-4. SUMA, TRIBUNAL Y COMPARECENCIA IMPECABLE:
-   - Suma formal completa (EN LO PRINCIPAL; PRIMER OTROSÍ; SEGUNDO OTROSÍ, etc.) y encabezamiento ante el Tribunal competente.
-   - Comparecencia con los datos exactos individualizados en la Fase 1 del informe previo (si ya existe causa en trámite, indica RIT/RUC y carátula).
-5. FUNDAMENTOS DE DERECHO (CERO ALUCINACIONES):
-   - Articulación jurídica sustantiva y adjetiva precisa. Prioriza los artículos entregados en NORMATIVA VIGENTE VERIFICADA si existen y nunca inventes números de ley o artículo; si un dato normativo requiere confirmación, marca "[VERIFICAR ARTÍCULO EN LEYCHILE]".
-6. PETITORIO Y OTROSÍES ACCESORIOS:
+4. FUNDAMENTOS DE DERECHO (CERO ALUCINACIONES):
+   - Articulación jurídica sustantiva y adjetiva precisa. Prioriza los artículos entregados en NORMATIVA VIGENTE VERIFICADA si existen y nunca inventes números de ley o artículo.
+5. PETITORIO Y OTROSÍES ACCESORIOS:
    - Petitorio líquido, preciso y conclusivo coherente con la acción o defensa.
    - Incorpora los documentos probatorios adjuntos en el otrosí respectivo con su glosa judicial formal, y el privilegio de pobreza y patrocinio y poder de la CAJ (Ley N° 17.995 y art. 6 Ley N° 18.120) cuando corresponda.`;
 
@@ -588,7 +610,7 @@ ${bloqueEscritoBasePrompt}${bloqueModeloPrompt}${bloqueNormativaPrompt}
 ANÁLISIS PREVIO DEL INFORME (FASES 1, 2 Y 3):
 ${informePrevio || 'Sin informe previo'}
 
-Redacta el borrador formal de escrito judicial completo para la OJV.`;
+Redacta el borrador formal de escrito judicial completo en texto forense limpio sin asteriscos ni símbolos Markdown.`;
 
     try {
         const response = await axios.post('https://openrouter.ai/api/v1/chat/completions', {
@@ -602,7 +624,7 @@ Redacta el borrador formal de escrito judicial completo para la OJV.`;
             headers: obtenerHeadersOpenRouter()
         });
 
-        return response.data.choices[0].message.content.trim();
+        return limpiarTextoForenseCAJ(response.data.choices[0].message.content);
     } catch (error) {
         const detalle = error.response ? JSON.stringify(error.response.data) : error.message;
         throw new Error(`Error al confeccionar escrito judicial: ${detalle}`);
