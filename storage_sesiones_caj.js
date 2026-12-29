@@ -116,13 +116,70 @@ async function obtenerEstadoRespaldo(sessionId) {
     const doc = await referenciaManifiesto(sessionId).get();
     return doc.exists ? doc.data() : null;
 }
+const podasEnCurso = new Set();
+
+async function podarRespaldosAntiguos(sessionId, versionActiva, maxConservar = 2) {
+    validarSesion(sessionId);
+    if (podasEnCurso.has(sessionId)) {
+        return { omitido: true, eliminados: 0 };
+    }
+
+    podasEnCurso.add(sessionId);
+    try {
+        const prefijo = `${BASE}/${sessionId}/`;
+        const rutaActiva = `${prefijo}${versionActiva}.json`;
+        const [archivos] = await obtenerBucket().getFiles({ prefix: prefijo });
+
+        const respaldos = archivos
+            .filter(archivo => /^[0-9a-f-]{36}\.json$/i.test(archivo.name.split('/').pop()))
+            .sort((a, b) => {
+                const fechaA = Date.parse(a.metadata?.timeCreated || a.metadata?.updated || 0) || 0;
+                const fechaB = Date.parse(b.metadata?.timeCreated || b.metadata?.updated || 0) || 0;
+                return fechaB - fechaA;
+            });
+
+        const conservar = new Set([rutaActiva]);
+        for (const archivo of respaldos) {
+            if (conservar.size >= maxConservar) {
+                break;
+            }
+            conservar.add(archivo.name);
+        }
+
+        const obsoletos = respaldos.filter(archivo => !conservar.has(archivo.name));
+        if (obsoletos.length === 0) {
+            return { omitido: false, eliminados: 0 };
+        }
+
+        let eliminados = 0;
+        const tamanoLote = 20;
+        for (let i = 0; i < obsoletos.length; i += tamanoLote) {
+            const lote = obsoletos.slice(i, i + tamanoLote);
+            const resultados = await Promise.allSettled(
+                lote.map(archivo => archivo.delete({ ignoreNotFound: true }))
+            );
+            eliminados += resultados.filter(r => r.status === 'fulfilled').length;
+        }
+
+        console.log(
+            `[CAJ STORAGE PODA] Sesion ${sessionId}: ${eliminados} respaldos obsoletos eliminados (conservados: ${conservar.size}).`
+        );
+        return { omitido: false, eliminados };
+    } catch (error) {
+        console.warn(`[CAJ STORAGE PODA] Error limpiando respaldos de ${sessionId}: ${error.message}`);
+        return { omitido: false, eliminados: 0 };
+    } finally {
+        podasEnCurso.delete(sessionId);
+    }
+}
+
 async function marcarUltimoRespaldo(sessionId, version, instanciaId, token) {
     validarSesion(sessionId);
     if (!/^[0-9a-f-]{36}$/i.test(version)) throw new Error('Version invalida');
     if (!instanciaId || !token) throw new Error('Propiedad de sesion requerida');
     const refEstado = referenciaManifiesto(sessionId);
     const refLease = db.collection('control_sesiones_whatsapp_caj').doc(sessionId);
-    return db.runTransaction(async tx => {
+    const resultado = await db.runTransaction(async tx => {
         const lease = await tx.get(refLease);
         const estado = await tx.get(refEstado);
         const autorizado = lease.exists && lease.data().instanciaId === instanciaId &&
@@ -131,6 +188,12 @@ async function marcarUltimoRespaldo(sessionId, version, instanciaId, token) {
         if (estado.exists && estado.data().revocado === true) throw new Error('Respaldo revocado');
         tx.set(refEstado, { version, revocado: false, actualizadoEn: new Date() }, { merge: true });
     });
+
+    podarRespaldosAntiguos(sessionId, version, 2).catch(error => {
+        console.warn(`[CAJ STORAGE PODA] Fallo asincrono en ${sessionId}: ${error.message}`);
+    });
+
+    return resultado;
 }
 async function revocarRespaldos(sessionId) {
     const ref = referenciaManifiesto(sessionId);
