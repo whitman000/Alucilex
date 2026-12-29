@@ -2120,6 +2120,178 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
         }
     }
 
+    function escaparHtmlForenseCAJ(valor) {
+        return String(valor || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function construirHtmlForenseGoogleDocsCAJ(titulo, texto) {
+        const limpio = String(texto || '')
+            .replace(/\r\n/g, '\n')
+            .replace(/\r/g, '\n')
+            .replace(/^```[a-zA-Z]*\s*/gm, '')
+            .replace(/```$/gm, '')
+            .replace(/^#{1,6}\s+/gm, '')
+            .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+            .replace(/__([^_\n]+)__/g, '$1')
+            .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,;:)]|$)/g, '$1$2')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+
+        const parrafosHtml = limpio.split('\n').map((linea) => {
+            const trim = linea.trim();
+            if (!trim) {
+                return '<p style="margin:0 0 6pt 0;font-family:\'Times New Roman\',serif;font-size:12pt;">&nbsp;</p>';
+            }
+
+            const esTribunalCentrado =
+                /^S\.J\.L\.?/i.test(trim) ||
+                /^I\.C\.A\.?/i.test(trim) ||
+                /^EXCMA\.?\s+CORTE/i.test(trim) ||
+                /^ILTMA\.?\s+CORTE/i.test(trim);
+
+            const esEncabezadoForense =
+                esTribunalCentrado ||
+                /^EN LO PRINCIPAL\b/i.test(trim) ||
+                /^(PRIMER|SEGUNDO|TERCER|CUARTO|QUINTO|SEXTO)\s+OTROS[ÍI]\b/i.test(trim) ||
+                /^OTROS[ÍI]\b/i.test(trim) ||
+                /^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/.test(trim) ||
+                /^POR TANTO[,:]?$/i.test(trim) ||
+                /^RUEGO A US\.?$/i.test(trim) ||
+                /^A US\.?\s+RUEGO/i.test(trim) ||
+                /^RIT\b/i.test(trim) ||
+                /^RUC\b/i.test(trim) ||
+                /^ROL\b/i.test(trim) ||
+                /^CAR[ÁA]TULA\b/i.test(trim) ||
+                /^MATERIA\b/i.test(trim);
+
+            const contenidoEscapado = escaparHtmlForenseCAJ(trim);
+
+            if (esTribunalCentrado) {
+                return `<p style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;text-align:center;font-weight:bold;margin:0 0 8pt 0;">${contenidoEscapado}</p>`;
+            }
+
+            if (esEncabezadoForense) {
+                return `<p style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;text-align:justify;font-weight:bold;margin:8pt 0 6pt 0;">${contenidoEscapado}</p>`;
+            }
+
+            return `<p style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;text-align:justify;text-indent:28pt;margin:0 0 6pt 0;">${contenidoEscapado}</p>`;
+        }).join('\n');
+
+        return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>${escaparHtmlForenseCAJ(titulo)}</title>
+</head>
+<body style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;color:#000000;">
+${parrafosHtml}
+</body>
+</html>`;
+    }
+
+    async function obtenerOCrearCarpetaDrivePersonalCAJ(accessToken, nombreCarpeta) {
+        const consulta = `mimeType='application/vnd.google-apps.folder' and name='${nombreCarpeta.replace(/'/g, "\\'")}' and trashed=false`;
+        const resBuscar = await fetch(
+            `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(consulta)}&fields=files(id,name)&pageSize=5`,
+            {
+                headers: {
+                    Authorization: `Bearer ${accessToken}`
+                }
+            }
+        );
+
+        if (resBuscar.status === 401) {
+            throw new Error('TOKEN_DRIVE_EXPIRADO');
+        }
+
+        const dataBuscar = await resBuscar.json();
+        if (!resBuscar.ok) {
+            throw new Error(dataBuscar?.error?.message || 'No se pudo consultar Google Drive.');
+        }
+
+        if (Array.isArray(dataBuscar.files) && dataBuscar.files.length > 0 && dataBuscar.files[0].id) {
+            return dataBuscar.files[0].id;
+        }
+
+        const resCrear = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name', {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                name: nombreCarpeta,
+                mimeType: 'application/vnd.google-apps.folder'
+            })
+        });
+
+        if (resCrear.status === 401) {
+            throw new Error('TOKEN_DRIVE_EXPIRADO');
+        }
+
+        const dataCrear = await resCrear.json();
+        if (!resCrear.ok || !dataCrear.id) {
+            throw new Error(dataCrear?.error?.message || 'No se pudo crear la carpeta en Google Drive.');
+        }
+
+        return dataCrear.id;
+    }
+
+    async function crearDocumentoEnDrivePersonalCAJ(accessToken, titulo, texto) {
+        const carpetaId = await obtenerOCrearCarpetaDrivePersonalCAJ(accessToken, 'Escritos Alucilex CAJ');
+        const htmlForense = construirHtmlForenseGoogleDocsCAJ(titulo, texto);
+        const boundary = 'alucilex_docs_' + Date.now().toString(36);
+
+        const metadatos = {
+            name: titulo,
+            mimeType: 'application/vnd.google-apps.document',
+            parents: [carpetaId]
+        };
+
+        const cuerpoMultipart = [
+            `--${boundary}`,
+            'Content-Type: application/json; charset=UTF-8',
+            '',
+            JSON.stringify(metadatos),
+            `--${boundary}`,
+            'Content-Type: text/html; charset=UTF-8',
+            '',
+            htmlForense,
+            `--${boundary}--`
+        ].join('\r\n');
+
+        const resSubida = await fetch(
+            'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',
+            {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${accessToken}`,
+                    'Content-Type': `multipart/related; boundary=${boundary}`
+                },
+                body: cuerpoMultipart
+            }
+        );
+
+        if (resSubida.status === 401) {
+            throw new Error('TOKEN_DRIVE_EXPIRADO');
+        }
+
+        const dataSubida = await resSubida.json();
+        if (!resSubida.ok || !dataSubida.id) {
+            throw new Error(dataSubida?.error?.message || 'No se pudo crear el documento en tu Google Drive.');
+        }
+
+        return {
+            id: dataSubida.id,
+            name: dataSubida.name || titulo,
+            webViewLink: dataSubida.webViewLink || `https://docs.google.com/document/d/${dataSubida.id}/edit`
+        };
+    }
+
     async function abrirEnGoogleDocsCAJ() {
         if (!casoActivoId) {
             alert('Seleccione un expediente primero.');
@@ -2130,6 +2302,11 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
         const texto = caja ? String(caja.textContent || '').trim() : '';
         if (!texto || texto === 'El escrito formal aparecerá aquí...') {
             alert('Aún no hay un borrador de escrito generado para abrir en Google Docs.');
+            return;
+        }
+
+        if (typeof window.obtenerTokenGoogleDrivePersonalCAJ !== 'function') {
+            alert('El módulo de vinculación con Google Drive aún está cargando. Intente nuevamente.');
             return;
         }
 
@@ -2145,62 +2322,76 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
             ? `${tipoEscrito} - ${nombreUsuario}`
             : `Escrito Judicial CAJ - ${nombreUsuario}`;
 
-        // Abrir pestaña en el gesto directo del clic para evitar bloqueo de popups
-        const ventanaDoc = window.open('', '_blank');
-        if (ventanaDoc) {
-            ventanaDoc.document.title = 'Creando Documento de Google...';
-            ventanaDoc.document.body.innerHTML =
-                '<p style="font-family:sans-serif;padding:24px;color:#1e293b;">Generando escrito con formato judicial en Documentos de Google...</p>';
-        }
-
         if (btn) {
             btn.disabled = true;
-            btn.textContent = '⏳ Creando Google Doc...';
+            btn.textContent = '⏳ Conectando Google Drive...';
         }
         if (estado) {
             estado.style.color = '#1d4ed8';
-            estado.textContent = '⏳ Creando documento en Google Drive y abriendo Google Docs...';
+            estado.textContent = '⏳ Autorizando tu cuenta Google Drive y generando documento forense...';
         }
 
+        let ventanaDoc = null;
+
         try {
-            const res = await fetch(`${API_BASE}/casos/${encodeURIComponent(casoActivoId)}/google-docs`, {
+            let sesionDrive = await window.obtenerTokenGoogleDrivePersonalCAJ(false);
+            let docCreado = null;
+
+            try {
+                docCreado = await crearDocumentoEnDrivePersonalCAJ(sesionDrive.token, titulo, texto);
+            } catch (errPrimerIntento) {
+                if (errPrimerIntento && errPrimerIntento.message === 'TOKEN_DRIVE_EXPIRADO') {
+                    sesionDrive = await window.obtenerTokenGoogleDrivePersonalCAJ(true);
+                    docCreado = await crearDocumentoEnDrivePersonalCAJ(sesionDrive.token, titulo, texto);
+                } else {
+                    throw errPrimerIntento;
+                }
+            }
+
+            ventanaDoc = window.open(docCreado.webViewLink, '_blank', 'noopener,noreferrer');
+
+            const resRegistro = await fetch(`${API_BASE}/casos/${encodeURIComponent(casoActivoId)}/google-docs`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    titulo,
-                    contenido: texto
+                    url: docCreado.webViewLink,
+                    docId: docCreado.id,
+                    titulo: docCreado.name,
+                    propietario: sesionDrive.correo || ''
                 })
             });
-            const data = await res.json();
-
-            if (!res.ok || !data.ok || !data.url) {
-                throw new Error(data.error || 'No se pudo crear el documento en Google Docs');
-            }
+            const dataRegistro = await resRegistro.json();
+            const urlFinal = (resRegistro.ok && dataRegistro.ok && dataRegistro.url)
+                ? dataRegistro.url
+                : docCreado.webViewLink;
 
             if (casoActivoData) {
-                casoActivoData.google_doc_url = data.url;
+                casoActivoData.google_doc_url = urlFinal;
             }
-            actualizarEnlaceGoogleDocCAJ(data.url);
+            actualizarEnlaceGoogleDocCAJ(urlFinal);
 
             if (estado) {
+                const cuentaTexto = sesionDrive.correo ? ` en ${sesionDrive.correo}` : '';
                 estado.style.color = '#047857';
-                estado.textContent = `✅ Escrito creado en Google Docs (${data.titulo || titulo}).`;
+                estado.textContent = `✅ Escrito guardado${cuentaTexto} (carpeta "Escritos Alucilex CAJ").`;
             }
 
-            if (ventanaDoc && !ventanaDoc.closed) {
-                ventanaDoc.location.replace(data.url);
-            } else {
-                window.open(data.url, '_blank', 'noopener,noreferrer');
+            if (!ventanaDoc) {
+                window.location.assign(urlFinal);
             }
         } catch (e) {
             if (ventanaDoc && !ventanaDoc.closed) {
                 ventanaDoc.close();
             }
+            const mensaje = e && e.code === 'auth/popup-closed-by-user'
+                ? 'Se cerró la ventana de selección de cuenta Google antes de autorizar Drive.'
+                : (e && e.message ? e.message : 'No se pudo crear el documento en Google Docs.');
+
             if (estado) {
                 estado.style.color = '#b91c1c';
-                estado.textContent = '❌ ' + e.message;
+                estado.textContent = '❌ ' + mensaje;
             }
-            alert('Error al abrir en Google Docs: ' + e.message);
+            alert('Error al abrir en Google Docs: ' + mensaje);
         } finally {
             if (btn) {
                 btn.disabled = false;
@@ -3317,6 +3508,7 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
   import {
     iniciarSesionFirebase,
     obtenerTokenFirebase,
+    obtenerTokenGoogleDrivePersonal,
     enviarCorreoActivacionAsesorCAJ,
     cerrarSesionFirebase,
     observarSesionFirebase
@@ -3324,6 +3516,7 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
 
   window.iniciarSesionFirebaseCAJ = iniciarSesionFirebase;
   window.obtenerTokenFirebaseCAJ = obtenerTokenFirebase;
+  window.obtenerTokenGoogleDrivePersonalCAJ = obtenerTokenGoogleDrivePersonal;
   window.enviarCorreoActivacionAsesorCAJ = enviarCorreoActivacionAsesorCAJ;
   window.cerrarSesionFirebaseCAJ = cerrarSesionFirebase;
 

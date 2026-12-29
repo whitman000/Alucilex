@@ -770,10 +770,46 @@ app.post('/api/caj/procesar/:id', (req, res, next) => {
     }
 });
 
-// 3B. Crear y abrir el borrador del escrito en Documentos de Google (Google Docs via Apps Script)
+// 3B. Crear y abrir el borrador del escrito en Documentos de Google (Drive personal o Apps Script)
 app.post('/api/caj/casos/:id/google-docs', async (req, res) => {
     try {
         const { id } = req.params;
+        const urlDirecta = String(req.body?.url || '').trim();
+
+        if (urlDirecta) {
+            if (!/^https:\/\/docs\.google\.com\/document\/d\/[a-zA-Z0-9_-]+/i.test(urlDirecta)) {
+                return res.status(400).json({
+                    ok: false,
+                    error: 'La URL del documento de Google Docs no es válida.'
+                });
+            }
+
+            const docRefDirecto = dbFirestore.collection('casos_caj').doc(id);
+            const docSnapDirecto = await docRefDirecto.get();
+            if (!docSnapDirecto.exists) {
+                return res.status(404).json({ ok: false, error: 'Expediente no encontrado' });
+            }
+
+            const docIdDirecto = String(req.body?.docId || '').trim();
+            const tituloDirecto = String(req.body?.titulo || 'Escrito Judicial CAJ').trim();
+            const propietarioDirecto = String(req.body?.propietario || '').trim();
+
+            await docRefDirecto.update({
+                google_doc_url: urlDirecta,
+                google_doc_id: docIdDirecto,
+                google_doc_titulo: tituloDirecto,
+                google_doc_propietario: propietarioDirecto,
+                google_doc_actualizado: new Date().toISOString()
+            });
+
+            return res.json({
+                ok: true,
+                url: urlDirecta,
+                docId: docIdDirecto,
+                titulo: tituloDirecto
+            });
+        }
+
         const webAppUrl = String(process.env.GOOGLE_DOCS_WEBAPP_URL || '').trim();
         const webAppToken = String(process.env.GOOGLE_DOCS_TOKEN || '').trim();
 
