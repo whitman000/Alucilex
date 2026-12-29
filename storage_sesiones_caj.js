@@ -89,6 +89,10 @@ async function obtenerRespaldo(sessionId, version) {
 
     validarPaquete(respaldo.paquete);
 
+    podarRespaldosAntiguos(sessionId, version, 2).catch(error => {
+        console.warn(`[CAJ STORAGE PODA] Fallo asincrono al iniciar ${sessionId}: ${error.message}`);
+    });
+
     return respaldo.paquete;
 }
 
@@ -127,7 +131,18 @@ async function podarRespaldosAntiguos(sessionId, versionActiva, maxConservar = 2
     podasEnCurso.add(sessionId);
     try {
         const prefijo = `${BASE}/${sessionId}/`;
-        const rutaActiva = `${prefijo}${versionActiva}.json`;
+        console.log(`[CAJ STORAGE PODA] Iniciando revision en ${prefijo}...`);
+
+        const conservar = new Set([`${prefijo}${versionActiva}.json`]);
+        try {
+            const estadoActual = await obtenerEstadoRespaldo(sessionId);
+            if (estadoActual && typeof estadoActual.version === 'string' && /^[0-9a-f-]{36}$/i.test(estadoActual.version)) {
+                conservar.add(`${prefijo}${estadoActual.version}.json`);
+            }
+        } catch (errorEstado) {
+            console.warn(`[CAJ STORAGE PODA] Aviso consultando manifiesto de ${sessionId}: ${errorEstado.message}`);
+        }
+
         const [archivos] = await obtenerBucket().getFiles({ prefix: prefijo });
 
         const respaldos = archivos
@@ -138,7 +153,6 @@ async function podarRespaldosAntiguos(sessionId, versionActiva, maxConservar = 2
                 return fechaB - fechaA;
             });
 
-        const conservar = new Set([rutaActiva]);
         for (const archivo of respaldos) {
             if (conservar.size >= maxConservar) {
                 break;
@@ -148,21 +162,36 @@ async function podarRespaldosAntiguos(sessionId, versionActiva, maxConservar = 2
 
         const obsoletos = respaldos.filter(archivo => !conservar.has(archivo.name));
         if (obsoletos.length === 0) {
+            console.log(
+                `[CAJ STORAGE PODA] Sesion ${sessionId}: sin respaldos obsoletos (total: ${respaldos.length}).`
+            );
             return { omitido: false, eliminados: 0 };
         }
 
+        console.log(
+            `[CAJ STORAGE PODA] Sesion ${sessionId}: ${respaldos.length} archivos encontrados, eliminando ${obsoletos.length} obsoletos (conservados: ${conservar.size})...`
+        );
+
         let eliminados = 0;
-        const tamanoLote = 20;
+        let siguienteAviso = 250;
+        const tamanoLote = 25;
         for (let i = 0; i < obsoletos.length; i += tamanoLote) {
             const lote = obsoletos.slice(i, i + tamanoLote);
             const resultados = await Promise.allSettled(
                 lote.map(archivo => archivo.delete({ ignoreNotFound: true }))
             );
             eliminados += resultados.filter(r => r.status === 'fulfilled').length;
+
+            if (eliminados >= siguienteAviso && eliminados < obsoletos.length) {
+                console.log(
+                    `[CAJ STORAGE PODA] Progreso ${sessionId}: ${eliminados}/${obsoletos.length} eliminados...`
+                );
+                siguienteAviso += 250;
+            }
         }
 
         console.log(
-            `[CAJ STORAGE PODA] Sesion ${sessionId}: ${eliminados} respaldos obsoletos eliminados (conservados: ${conservar.size}).`
+            `[CAJ STORAGE PODA] Sesion ${sessionId}: limpieza completada (${eliminados} respaldos obsoletos eliminados, conservados: ${conservar.size}).`
         );
         return { omitido: false, eliminados };
     } catch (error) {
