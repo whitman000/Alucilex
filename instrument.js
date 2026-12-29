@@ -1,5 +1,10 @@
 require('dotenv').config();
 
+const { EventEmitter } = require('events');
+if (EventEmitter.defaultMaxListeners < 25) {
+    EventEmitter.defaultMaxListeners = 25;
+}
+
 const Sentry = require('@sentry/node');
 
 function sanitizarTexto(valor) {
