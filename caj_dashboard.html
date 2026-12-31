@@ -2129,66 +2129,199 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
     }
 
     function construirHtmlForenseGoogleDocsCAJ(titulo, texto) {
-        const limpio = String(texto || '')
+        const textoNormalizado = String(texto || '')
             .replace(/\r\n/g, '\n')
             .replace(/\r/g, '\n')
-            .replace(/^```[a-zA-Z]*\s*/gm, '')
-            .replace(/```$/gm, '')
-            .replace(/^#{1,6}\s+/gm, '')
-            .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-            .replace(/__([^_\n]+)__/g, '$1')
-            .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,;:)]|$)/g, '$1$2')
+            .replace(/^```[a-zA-Z]*\s*$/gm, '')
             .replace(/\n{3,}/g, '\n\n')
             .trim();
 
-        const parrafosHtml = limpio.split('\n').map((linea) => {
-            const trim = linea.trim();
+        const formatearInline = (cadena) => {
+            return escaparHtmlForenseCAJ(cadena)
+                .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+                .replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
+                .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,;:)]|$)/g, '$1<em>$2</em>');
+        };
+
+        const construirTablaHtml = (filasRaw) => {
+            const filasLimpias = filasRaw
+                .map((fila) => fila.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()))
+                .filter((celdas) => celdas.length > 0 && celdas.some((c) => c !== ''));
+
+            if (filasLimpias.length === 0) {
+                return '';
+            }
+
+            const esSeparador = (celdas) => celdas.every((c) => /^:?-{2,}:?$/.test(c));
+            const tieneEncabezado = filasLimpias.length >= 2 && esSeparador(filasLimpias[1]);
+            const filaEncabezado = tieneEncabezado ? filasLimpias[0] : null;
+            const filasCuerpo = tieneEncabezado
+                ? filasLimpias.slice(2)
+                : filasLimpias.filter((f) => !esSeparador(f));
+
+            const theadHtml = filaEncabezado
+                ? `<thead><tr>${filaEncabezado.map((c) => `<th style="border:1px solid #334155;background-color:#e2e8f0;color:#0f172a;font-family:'Times New Roman',Times,serif;font-size:10.5pt;font-weight:bold;padding:5pt 6pt;text-align:left;vertical-align:top;">${formatearInline(c)}</th>`).join('')}</tr></thead>`
+                : '';
+
+            const tbodyHtml = filasCuerpo.map((celdas, idx) => {
+                const bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+                return `<tr>${celdas.map((c) => `<td style="border:1px solid #94a3b8;background-color:${bg};color:#000000;font-family:'Times New Roman',Times,serif;font-size:10.5pt;line-height:1.35;padding:5pt 6pt;text-align:left;vertical-align:top;">${formatearInline(c)}</td>`).join('')}</tr>`;
+            }).join('');
+
+            return `<table style="width:100%;border-collapse:collapse;margin:8pt 0 12pt 0;">${theadHtml}<tbody>${tbodyHtml}</tbody></table>`;
+        };
+
+        const lineas = textoNormalizado.split('\n');
+        const bloquesHtml = [];
+        let indice = 0;
+        let primerBloqueProcesado = false;
+
+        while (indice < lineas.length) {
+            const raw = lineas[indice];
+            const trim = raw.trim();
+
             if (!trim) {
-                return '<p style="margin:0 0 6pt 0;font-family:\'Times New Roman\',serif;font-size:12pt;">&nbsp;</p>';
+                indice += 1;
+                continue;
+            }
+
+            if (/^\|.+\|$/.test(trim)) {
+                const filasTabla = [];
+                while (indice < lineas.length && /^\|.+\|$/.test(lineas[indice].trim())) {
+                    filasTabla.push(lineas[indice].trim());
+                    indice += 1;
+                }
+                const tablaHtml = construirTablaHtml(filasTabla);
+                if (tablaHtml) {
+                    bloquesHtml.push(tablaHtml);
+                    primerBloqueProcesado = true;
+                }
+                continue;
+            }
+
+            indice += 1;
+
+            const matchHeadingMd = trim.match(/^(#{1,6})\s+(.+)$/);
+            const textoBase = matchHeadingMd ? matchHeadingMd[2].trim() : trim;
+            const nivelHeadingMd = matchHeadingMd ? matchHeadingMd[1].length : 0;
+
+            const esLineaFirma = /^_{4,}$/.test(textoBase) || /^-{4,}$/.test(textoBase);
+            if (esLineaFirma) {
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:center;margin:24pt 0 4pt 0;">________________________________________</p>`);
+                primerBloqueProcesado = true;
+                continue;
             }
 
             const esTribunalCentrado =
-                /^S\.J\.L\.?/i.test(trim) ||
-                /^I\.C\.A\.?/i.test(trim) ||
-                /^EXCMA\.?\s+CORTE/i.test(trim) ||
-                /^ILTMA\.?\s+CORTE/i.test(trim);
-
-            const esEncabezadoForense =
-                esTribunalCentrado ||
-                /^EN LO PRINCIPAL\b/i.test(trim) ||
-                /^(PRIMER|SEGUNDO|TERCER|CUARTO|QUINTO|SEXTO)\s+OTROS[ÍI]\b/i.test(trim) ||
-                /^OTROS[ÍI]\b/i.test(trim) ||
-                /^(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s+/.test(trim) ||
-                /^POR TANTO[,:]?$/i.test(trim) ||
-                /^RUEGO A US\.?$/i.test(trim) ||
-                /^A US\.?\s+RUEGO/i.test(trim) ||
-                /^RIT\b/i.test(trim) ||
-                /^RUC\b/i.test(trim) ||
-                /^ROL\b/i.test(trim) ||
-                /^CAR[ÁA]TULA\b/i.test(trim) ||
-                /^MATERIA\b/i.test(trim);
-
-            const contenidoEscapado = escaparHtmlForenseCAJ(trim);
+                /^S\.?\s*J\.?\s*L\.?\b/i.test(textoBase) ||
+                /^S\.?\s*J\.?\s*F\.?\b/i.test(textoBase) ||
+                /^I\.?\s*C\.?\s*A\.?\b/i.test(textoBase) ||
+                /^EXCMA\.?\s+CORTE/i.test(textoBase) ||
+                /^ILTMA\.?\s+CORTE/i.test(textoBase) ||
+                /^ILUSTR[ÍI]SIMA\s+CORTE/i.test(textoBase) ||
+                /^EXCELENT[ÍI]SIMA\s+CORTE/i.test(textoBase);
 
             if (esTribunalCentrado) {
-                return `<p style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;text-align:center;font-weight:bold;margin:0 0 8pt 0;">${contenidoEscapado}</p>`;
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:center;font-weight:bold;margin:14pt 0 12pt 0;">${formatearInline(textoBase)}</p>`);
+                primerBloqueProcesado = true;
+                continue;
             }
 
-            if (esEncabezadoForense) {
-                return `<p style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;text-align:justify;font-weight:bold;margin:8pt 0 6pt 0;">${contenidoEscapado}</p>`;
+            const matchRotuloForense = textoBase.match(/^(EN LO PRINCIPAL|(?:PRIMER|SEGUNDO|TERCER|CUARTO|QUINTO|SEXTO|S[ÉE]PTIMO|OCTAVO|NOVENO|D[ÉE]CIMO)\s+OTROS[ÍI]|OTROS[ÍI]|POR TANTO|RUEGO A US\.?|A US\.?\s+RUEGO|A S\.S\.?\s+RUEGO|S[ÍI]RVASE US\.?)([,:;]?)\s*(.*)$/i);
+            if (matchRotuloForense) {
+                const etiqueta = matchRotuloForense[1] + (matchRotuloForense[2] || '');
+                const resto = (matchRotuloForense[3] || '').trim();
+                if (resto) {
+                    bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:justify;margin:10pt 0 6pt 0;"><strong>${formatearInline(etiqueta)}</strong> ${formatearInline(resto)}</p>`);
+                } else {
+                    bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:left;font-weight:bold;margin:12pt 0 6pt 0;">${formatearInline(etiqueta)}</p>`);
+                }
+                primerBloqueProcesado = true;
+                continue;
             }
 
-            return `<p style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;text-align:justify;text-indent:28pt;margin:0 0 6pt 0;">${contenidoEscapado}</p>`;
-        }).join('\n');
+            const matchCaratula = textoBase.match(/^(RIT|RUC|ROL|CAR[ÁA]TULA|CARATULADO|MATERIA|PROCEDIMIENTO|TRIBUNAL|JUZGADO|DEMANDANTE|DEMANDADO|DENUNCIANTE|DENUNCIADO|SOLICITANTE|REQUIRENTE|REQUERIDO|ABOGADO PATROCINANTE|APODERADO|FECHA Y HORA|MODALIDAD)\s*:\s*(.+)$/i);
+            if (matchCaratula) {
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:11.5pt;line-height:1.35;text-align:left;margin:0 0 3pt 0;"><strong>${formatearInline(matchCaratula[1])}:</strong> ${formatearInline(matchCaratula[2])}</p>`);
+                primerBloqueProcesado = true;
+                continue;
+            }
+
+            const esSeccionRomana = /^(I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV)\.\s+/.test(textoBase);
+            const soloLetras = textoBase.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+            const esTodoMayusculas = soloLetras.length >= 4 && soloLetras === soloLetras.toUpperCase() && textoBase.length <= 130;
+
+            if (!primerBloqueProcesado && (nivelHeadingMd === 1 || esTodoMayusculas)) {
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:13pt;line-height:1.4;text-align:center;font-weight:bold;margin:0 0 10pt 0;border-bottom:1px solid #334155;padding-bottom:6pt;">${formatearInline(textoBase)}</p>`);
+                primerBloqueProcesado = true;
+                continue;
+            }
+
+            if (esSeccionRomana || nivelHeadingMd >= 1 || esTodoMayusculas) {
+                const tamano = nivelHeadingMd === 1 ? '13pt' : '12pt';
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:${tamano};line-height:1.4;text-align:left;font-weight:bold;margin:14pt 0 6pt 0;">${formatearInline(textoBase)}</p>`);
+                primerBloqueProcesado = true;
+                continue;
+            }
+
+            const matchVinieta = textoBase.match(/^[-•*]\s+(.+)$/);
+            if (matchVinieta) {
+                const cuerpoVinieta = matchVinieta[1].trim();
+                const matchPrefijoVinieta = cuerpoVinieta.match(/^([^.,;:]{2,48}):\s+(.+)$/);
+                const htmlVinieta = (matchPrefijoVinieta && matchPrefijoVinieta[1].trim().split(/\s+/).length <= 5)
+                    ? `<strong>${formatearInline(matchPrefijoVinieta[1])}:</strong> ${formatearInline(matchPrefijoVinieta[2])}`
+                    : formatearInline(cuerpoVinieta);
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:justify;margin:0 0 5pt 24pt;text-indent:-12pt;">&#8226;&nbsp;${htmlVinieta}</p>`);
+                primerBloqueProcesado = true;
+                continue;
+            }
+
+            const matchListaNumerada = textoBase.match(/^(\d+[.)]-?|[a-z]\))\s+(.+)$/i);
+            if (matchListaNumerada) {
+                const marcador = matchListaNumerada[1];
+                const cuerpoItem = matchListaNumerada[2].trim();
+                const matchPrefijoItem = cuerpoItem.match(/^([^.,;:]{2,48}):\s+(.+)$/);
+                const htmlItem = (matchPrefijoItem && matchPrefijoItem[1].trim().split(/\s+/).length <= 5)
+                    ? `<strong>${formatearInline(marcador)} ${formatearInline(matchPrefijoItem[1])}:</strong> ${formatearInline(matchPrefijoItem[2])}`
+                    : `<strong>${formatearInline(marcador)}</strong> ${formatearInline(cuerpoItem)}`;
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:justify;margin:0 0 6pt 18pt;">${htmlItem}</p>`);
+                primerBloqueProcesado = true;
+                continue;
+            }
+
+            const matchSubtituloInline = textoBase.match(/^([^.,;:]{2,48}):\s+(.+)$/);
+            if (matchSubtituloInline && !/^https?$/i.test(matchSubtituloInline[1]) && matchSubtituloInline[1].trim().split(/\s+/).length <= 5) {
+                bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:justify;margin:0 0 6pt 0;"><strong>${formatearInline(matchSubtituloInline[1])}:</strong> ${formatearInline(matchSubtituloInline[2])}</p>`);
+                primerBloqueProcesado = true;
+                continue;
+            }
+
+            bloquesHtml.push(`<p style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;text-align:justify;text-indent:28pt;margin:0 0 8pt 0;">${formatearInline(textoBase)}</p>`);
+            primerBloqueProcesado = true;
+        }
 
         return `<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
 <title>${escaparHtmlForenseCAJ(titulo)}</title>
+<style>
+@page {
+    size: letter;
+    margin: 2.5cm 2.5cm 2.5cm 3cm;
+}
+body {
+    font-family: 'Times New Roman', Times, serif;
+    font-size: 12pt;
+    line-height: 1.5;
+    color: #000000;
+    margin: 0;
+    padding: 0;
+}
+</style>
 </head>
-<body style="font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;color:#000000;">
-${parrafosHtml}
+<body style="font-family:'Times New Roman',Times,serif;font-size:12pt;line-height:1.5;color:#000000;">
+${bloquesHtml.join('\n')}
 </body>
 </html>`;
     }
