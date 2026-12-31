@@ -1129,10 +1129,12 @@ body > header small {
                     <h4 style="font-size: 13px; color: var(--primary); margin: 0;">2. Borrador de Escrito para Tribunal (OJV):</h4>
                     <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                         <a id="enlaceUltimoGoogleDocCAJ" href="#" target="_blank" rel="noopener noreferrer" style="display: none; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 4px 10px; text-decoration: none; font-size: 0.78rem; font-weight: 600;">🔗 Ver último Google Doc</a>
+                        <button type="button" id="btnDescargarDocxCAJ" onclick="descargarEscritoDocxCAJ()" style="display: none; background: #0f766e; border: 1px solid #115e59; color: #ffffff; border-radius: 6px; padding: 4px 11px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">📥 Descargar Word (.docx)</button>
                         <button type="button" id="btnAbrirGoogleDocsCAJ" onclick="abrirEnGoogleDocsCAJ()" style="background: #1d4ed8; border: 1px solid #1e40af; color: #ffffff; border-radius: 6px; padding: 4px 11px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">📄 Abrir en Google Docs</button>
                         <button type="button" onclick="copiarResultadoEscritoCAJ()" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 0.78rem; font-weight: 600;">📋 Copiar escrito</button>
                     </div>
                 </div>
+                <div id="alertaModoRedaccionCAJ" style="display: none; margin-bottom: 8px; padding: 8px 11px; border-radius: 6px; border: 1px solid #fde68a; background: #fffbeb; color: #92400e; font-size: 0.8rem; line-height: 1.45;"></div>
                 <div class="escrito-forense-box" id="resultadoEscrito">El escrito formal aparecerá aquí...</div>
             </div>
         </div>
@@ -1738,6 +1740,16 @@ body > header small {
         document.getElementById('resultadoEscrito').textContent = limpiarTextoForenseVisualCAJ(caso.escrito_judicial || caso.escrito_borrador || '') || 'El escrito formal aparecerá aquí...';
         if (typeof actualizarEnlaceGoogleDocCAJ === 'function') {
             actualizarEnlaceGoogleDocCAJ(caso.google_doc_url || '');
+        }
+        if (window.__ultimoDocxEnsambladoCAJ && window.__ultimoDocxEnsambladoCAJ.casoId !== caso.id) {
+            window.__ultimoDocxEnsambladoCAJ = null;
+        }
+        if (typeof actualizarEstadoDocxYAlertasCAJ === 'function') {
+            actualizarEstadoDocxYAlertasCAJ({
+                tieneDocx: Boolean(caso.ultimo_docx_path) || Boolean(window.__ultimoDocxEnsambladoCAJ && window.__ultimoDocxEnsambladoCAJ.casoId === caso.id),
+                modoRedaccion: caso.modo_redaccion || '',
+                alertasFaltantes: Array.isArray(caso.alertas_faltantes) ? caso.alertas_faltantes : []
+            });
         }
     }
 
@@ -2374,9 +2386,157 @@ ${bloquesHtml.join('\n')}
         return dataCrear.id;
     }
 
+    window.__ultimoDocxEnsambladoCAJ = null;
+
+    function base64AUint8ArrayCAJ(base64) {
+        const binario = window.atob(String(base64 || ''));
+        const largo = binario.length;
+        const bytes = new Uint8Array(largo);
+        for (let i = 0; i < largo; i += 1) {
+            bytes[i] = binario.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    function actualizarEstadoDocxYAlertasCAJ(info = {}) {
+        const btnDocx = document.getElementById('btnDescargarDocxCAJ');
+        if (btnDocx) {
+            btnDocx.style.display = info.tieneDocx ? 'inline-block' : 'none';
+        }
+
+        const cajaAlerta = document.getElementById('alertaModoRedaccionCAJ');
+        if (!cajaAlerta) {
+            return;
+        }
+
+        const modo = String(info.modoRedaccion || '').trim();
+        const alertas = Array.isArray(info.alertasFaltantes)
+            ? info.alertasFaltantes.map((x) => String(x || '').trim()).filter(Boolean)
+            : [];
+
+        if (!modo && alertas.length === 0) {
+            cajaAlerta.style.display = 'none';
+            cajaAlerta.innerHTML = '';
+            return;
+        }
+
+        cajaAlerta.innerHTML = '';
+        cajaAlerta.style.display = 'block';
+
+        if (modo === 'plantilla_docx') {
+            cajaAlerta.style.borderColor = '#99f6e4';
+            cajaAlerta.style.background = '#f0fdfa';
+            cajaAlerta.style.color = '#115e59';
+            const tituloModo = document.createElement('div');
+            tituloModo.style.fontWeight = '700';
+            tituloModo.textContent = 'Modo 1 activo: Plantilla Word (.docx) ensamblada con formato oficial intacto.';
+            cajaAlerta.appendChild(tituloModo);
+        } else if (modo === 'redaccion_inteligente') {
+            cajaAlerta.style.borderColor = '#bfdbfe';
+            cajaAlerta.style.background = '#eff6ff';
+            cajaAlerta.style.color = '#1e3a8a';
+            const tituloModo = document.createElement('div');
+            tituloModo.style.fontWeight = '700';
+            tituloModo.textContent = 'Modo 2 activo: Redacción forense íntegra con Mapa Procesal Verificado.';
+            cajaAlerta.appendChild(tituloModo);
+        }
+
+        if (alertas.length > 0) {
+            const subtitulo = document.createElement('div');
+            subtitulo.style.marginTop = modo ? '5px' : '0';
+            subtitulo.style.fontWeight = '700';
+            subtitulo.style.color = '#92400e';
+            subtitulo.textContent = 'Datos faltantes detectados en el expediente (revisar antes de presentar):';
+            cajaAlerta.appendChild(subtitulo);
+
+            const lista = document.createElement('ul');
+            lista.style.margin = '4px 0 0 18px';
+            lista.style.padding = '0';
+            lista.style.color = '#92400e';
+            for (const item of alertas) {
+                const li = document.createElement('li');
+                li.textContent = item;
+                lista.appendChild(li);
+            }
+            cajaAlerta.appendChild(lista);
+        }
+    }
+
+    async function obtenerBytesDocxActivoCAJ() {
+        if (!casoActivoId) {
+            return null;
+        }
+
+        const cache = window.__ultimoDocxEnsambladoCAJ;
+        if (cache && cache.casoId === casoActivoId && cache.base64) {
+            return {
+                bytes: base64AUint8ArrayCAJ(cache.base64),
+                nombreArchivo: cache.nombreArchivo || 'Escrito_CAJ.docx'
+            };
+        }
+
+        if (casoActivoData && casoActivoData.ultimo_docx_path) {
+            try {
+                const res = await fetch(`${API_BASE}/casos/${encodeURIComponent(casoActivoId)}/escrito-docx`);
+                if (res.ok) {
+                    const ab = await res.arrayBuffer();
+                    return {
+                        bytes: new Uint8Array(ab),
+                        nombreArchivo: casoActivoData.ultimo_docx_nombre || 'Escrito_CAJ.docx'
+                    };
+                }
+            } catch (_) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    async function descargarEscritoDocxCAJ() {
+        if (!casoActivoId) {
+            alert('Seleccione un expediente primero.');
+            return;
+        }
+
+        const btnDocx = document.getElementById('btnDescargarDocxCAJ');
+        const textoOriginal = btnDocx ? btnDocx.textContent : '';
+
+        try {
+            if (btnDocx) {
+                btnDocx.disabled = true;
+                btnDocx.textContent = '⏳ Preparando Word...';
+            }
+
+            const docxActivo = await obtenerBytesDocxActivoCAJ();
+            if (!docxActivo || !docxActivo.bytes || docxActivo.bytes.length === 0) {
+                alert('Este escrito no tiene un archivo Word (.docx) ensamblado desde plantilla. Usa una plantilla DOCX con marcadores {CAMPO} o ábrelo en Google Docs.');
+                return;
+            }
+
+            const blob = new Blob([docxActivo.bytes], {
+                type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            });
+            const urlBlob = URL.createObjectURL(blob);
+            const enlace = document.createElement('a');
+            enlace.href = urlBlob;
+            enlace.download = docxActivo.nombreArchivo || 'Escrito_CAJ.docx';
+            document.body.appendChild(enlace);
+            enlace.click();
+            enlace.remove();
+            setTimeout(() => URL.revokeObjectURL(urlBlob), 4000);
+        } catch (error) {
+            alert('No se pudo descargar el archivo Word: ' + (error && error.message ? error.message : 'Error desconocido'));
+        } finally {
+            if (btnDocx) {
+                btnDocx.disabled = false;
+                btnDocx.textContent = textoOriginal || '📥 Descargar Word (.docx)';
+            }
+        }
+    }
+
     async function crearDocumentoEnDrivePersonalCAJ(accessToken, titulo, texto) {
         const carpetaId = await obtenerOCrearCarpetaDrivePersonalCAJ(accessToken, 'Escritos Alucilex CAJ');
-        const htmlForense = construirHtmlForenseGoogleDocsCAJ(titulo, texto);
         const boundary = 'alucilex_docs_' + Date.now().toString(36);
 
         const metadatos = {
@@ -2385,17 +2545,40 @@ ${bloquesHtml.join('\n')}
             parents: [carpetaId]
         };
 
-        const cuerpoMultipart = [
-            `--${boundary}`,
-            'Content-Type: application/json; charset=UTF-8',
-            '',
-            JSON.stringify(metadatos),
-            `--${boundary}`,
-            'Content-Type: text/html; charset=UTF-8',
-            '',
-            htmlForense,
-            `--${boundary}--`
-        ].join('\r\n');
+        const docxActivo = await obtenerBytesDocxActivoCAJ();
+        let cuerpoEnvio;
+
+        if (docxActivo && docxActivo.bytes && docxActivo.bytes.length > 0) {
+            const parteCabecera = [
+                `--${boundary}`,
+                'Content-Type: application/json; charset=UTF-8',
+                '',
+                JSON.stringify(metadatos),
+                `--${boundary}`,
+                'Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                '',
+                ''
+            ].join('\r\n');
+
+            cuerpoEnvio = new Blob([
+                parteCabecera,
+                docxActivo.bytes,
+                `\r\n--${boundary}--`
+            ]);
+        } else {
+            const htmlForense = construirHtmlForenseGoogleDocsCAJ(titulo, texto);
+            cuerpoEnvio = [
+                `--${boundary}`,
+                'Content-Type: application/json; charset=UTF-8',
+                '',
+                JSON.stringify(metadatos),
+                `--${boundary}`,
+                'Content-Type: text/html; charset=UTF-8',
+                '',
+                htmlForense,
+                `--${boundary}--`
+            ].join('\r\n');
+        }
 
         const resSubida = await fetch(
             'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',
@@ -2405,7 +2588,7 @@ ${bloquesHtml.join('\n')}
                     Authorization: `Bearer ${accessToken}`,
                     'Content-Type': `multipart/related; boundary=${boundary}`
                 },
-                body: cuerpoMultipart
+                body: cuerpoEnvio
             }
         );
 
@@ -3001,15 +3184,47 @@ ventanaDoc = window.open(docCreado.webViewLink, '_blank');
                 const escritoLimpio = limpiarTextoForenseVisualCAJ(data.escrito || '');
                 document.getElementById('resultadoInforme').textContent = informeLimpio || 'Sin informe generado.';
                 document.getElementById('resultadoEscrito').textContent = escritoLimpio || 'Sin escrito generado.';
+
+                const tieneDocx = Boolean(data.tieneDocxEnsamblado && data.docxBase64);
+                if (tieneDocx) {
+                    window.__ultimoDocxEnsambladoCAJ = {
+                        casoId: casoActivoId,
+                        base64: data.docxBase64,
+                        nombreArchivo: data.nombreArchivoDocx || 'Escrito_CAJ.docx'
+                    };
+                } else {
+                    window.__ultimoDocxEnsambladoCAJ = null;
+                }
+
+                const alertasFaltantes = Array.isArray(data.alertasFaltantes) ? data.alertasFaltantes : [];
+                const modoRedaccion = String(data.modoRedaccion || 'redaccion_inteligente');
+
                 if (casoActivoData) {
                     casoActivoData.informe_juridico = informeLimpio;
                     casoActivoData.escrito_judicial = escritoLimpio;
+                    casoActivoData.modo_redaccion = modoRedaccion;
+                    casoActivoData.alertas_faltantes = alertasFaltantes;
+                    casoActivoData.ultimo_docx_path = tieneDocx ? `expedientes/${casoActivoId}/ultimo_escrito_ensamblado.docx` : '';
+                    casoActivoData.ultimo_docx_nombre = tieneDocx ? (data.nombreArchivoDocx || 'Escrito_CAJ.docx') : '';
                 }
+
+                if (typeof actualizarEstadoDocxYAlertasCAJ === 'function') {
+                    actualizarEstadoDocxYAlertasCAJ({
+                        tieneDocx,
+                        modoRedaccion,
+                        alertasFaltantes
+                    });
+                }
+
                 if (estado) {
                     estado.style.color = '#047857';
-                    estado.textContent = data.modeloUsado
-                        ? `✅ Dictamen y escrito generados usando el modelo "${data.modeloUsado}".`
-                        : '✅ Dictamen y escrito generados correctamente.';
+                    if (tieneDocx && data.modeloUsado) {
+                        estado.textContent = `✅ Plantilla Word "${data.modeloUsado}" ensamblada en Modo 1 (.docx listo para descargar o abrir en Google Docs).`;
+                    } else if (data.modeloUsado) {
+                        estado.textContent = `✅ Dictamen y escrito generados en Modo 2 usando "${data.modeloUsado}" como referencia forense.`;
+                    } else {
+                        estado.textContent = '✅ Dictamen y escrito generados correctamente en Modo 2 (Mapa Procesal Verificado).';
+                    }
                 }
             } else {
                 if (estado) {
@@ -3034,6 +3249,7 @@ ventanaDoc = window.open(docCreado.webViewLink, '_blank');
 
     window.cargarBibliotecaModelosCAJ = cargarBibliotecaModelosCAJ;
     window.subirModeloCAJ = subirModeloCAJ;
+    window.descargarEscritoDocxCAJ = descargarEscritoDocxCAJ;
     function limpiarTextoForenseVisualCAJ(texto) {
         return String(texto || '')
             .replace(/\r\n/g, '\n')

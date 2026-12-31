@@ -30,7 +30,7 @@ const {
 } = require('./firebase_caj');
 
 const { obtenerPerfilUsuario } = require('./usuarios_auth_caj');
-const { generarInformeJuridico, confeccionarEscritoJudicial } = require('./motor_caj');
+const { generarInformeJuridico, confeccionarEscritoJudicial, confeccionarEscritoDual } = require('./motor_caj');
 const { analizarDocumento, guardarDocumentoEnCaso } = require('./procesador_documentos');
 const { guardarDocumentoCAJ } = require('./procesar_documentos_caj');
 const { obtenerTextoModelo } = require('./biblioteca_modelos_caj');
@@ -753,20 +753,100 @@ app.post('/api/caj/procesar/:id', (req, res, next) => {
         console.log(`⚖️ Ejecutando Matriz Forense para expediente ${id}${modeloSeleccionado ? ` con modelo "${modeloSeleccionado.titulo}"` : ''}...`);
         const informe = await generarInformeJuridico(caso, opcionesRedaccion);
 
-        console.log(`📝 Confeccionando escrito formal OJV (${tipoEscrito || 'Demanda'})...`);
-        const escrito = await confeccionarEscritoJudicial(caso, tipoEscrito || 'Demanda', informe, opcionesRedaccion);
+        console.log(`📝 Confeccionando escrito formal OJV (${tipoEscrito || 'Demanda'}) en modo dual...`);
+        const resultadoDual = await confeccionarEscritoDual(caso, tipoEscrito || 'Demanda', informe, opcionesRedaccion);
+        const escrito = resultadoDual.escrito;
 
-       await actualizarDictamenYEscrito(id, informe, escrito);
+        await actualizarDictamenYEscrito(id, informe, escrito);
+
+        let rutaDocxGuardado = '';
+        let nombreDocxGuardado = '';
+
+        if (resultadoDual.docxBuffer && Buffer.isBuffer(resultadoDual.docxBuffer)) {
+            rutaDocxGuardado = `expedientes/${id}/ultimo_escrito_ensamblado.docx`;
+            nombreDocxGuardado = resultadoDual.nombreArchivoDocx || 'Escrito_CAJ.docx';
+            try {
+                await storageBucket.file(rutaDocxGuardado).save(resultadoDual.docxBuffer, {
+                    resumable: false,
+                    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    metadata: {
+                        cacheControl: 'no-store'
+                    }
+                });
+            } catch (errStorageDocx) {
+                console.warn('⚠️ No se pudo respaldar el DOCX ensamblado en Storage:', errStorageDocx.message);
+                rutaDocxGuardado = '';
+            }
+        }
+
+        try {
+            await dbFirestore.collection('casos_caj').doc(id).update({
+                modo_redaccion: resultadoDual.modo || 'redaccion_inteligente',
+                alertas_faltantes: Array.isArray(resultadoDual.alertasFaltantes) ? resultadoDual.alertasFaltantes : [],
+                ultimo_docx_path: rutaDocxGuardado,
+                ultimo_docx_nombre: nombreDocxGuardado,
+                ultimo_docx_actualizado: rutaDocxGuardado ? new Date().toISOString() : ''
+            });
+        } catch (errMeta) {
+            console.warn('⚠️ No se pudieron actualizar metadatos de redacción dual en Firestore:', errMeta.message);
+        }
 
         res.json({
             ok: true,
             informe,
             escrito,
-            modeloUsado: modeloSeleccionado ? modeloSeleccionado.titulo : null
+            modoRedaccion: resultadoDual.modo || 'redaccion_inteligente',
+            alertasFaltantes: Array.isArray(resultadoDual.alertasFaltantes) ? resultadoDual.alertasFaltantes : [],
+            modeloUsado: modeloSeleccionado ? modeloSeleccionado.titulo : null,
+            tieneDocxEnsamblado: Boolean(resultadoDual.docxBuffer),
+            nombreArchivoDocx: resultadoDual.nombreArchivoDocx || null,
+            docxBase64: resultadoDual.docxBuffer ? resultadoDual.docxBuffer.toString('base64') : null
         });
     } catch (e) {
         console.error("❌ Error al procesar caso CAJ:", e.message);
         res.status(500).json({ ok: false, error: e.message });
+    }
+});
+
+app.get('/api/caj/casos/:id/escrito-docx', async (req, res) => {
+    try {
+        if (!req.usuarioFirebase?.uid) {
+            return res.status(401).json({ ok: false, error: 'Autenticacion requerida' });
+        }
+
+        const { puedeAdministrarExpediente } = require('./permisos_expedientes_caj');
+        const id = req.params.id;
+
+        if (!id || id.includes('/')) {
+            return res.status(400).json({ ok: false, error: 'Identificador invalido' });
+        }
+
+        const docSnap = await dbFirestore.collection('casos_caj').doc(id).get();
+        if (!docSnap.exists) {
+            return res.status(404).json({ ok: false, error: 'Expediente no disponible' });
+        }
+
+        const caso = docSnap.data();
+        if (!puedeAdministrarExpediente(caso, req.usuarioFirebase.uid)) {
+            return res.status(404).json({ ok: false, error: 'Expediente no disponible' });
+        }
+
+        const rutaDocx = String(caso.ultimo_docx_path || '').trim();
+        const rutaEsperada = `expedientes/${id}/ultimo_escrito_ensamblado.docx`;
+        if (!rutaDocx || rutaDocx !== rutaEsperada) {
+            return res.status(404).json({ ok: false, error: 'Este expediente no tiene un escrito DOCX ensamblado disponible.' });
+        }
+
+        const [buffer] = await storageBucket.file(rutaEsperada).download();
+        const nombreLimpio = String(caso.ultimo_docx_nombre || 'Escrito_CAJ.docx')
+            .replace(/[^a-zA-Z0-9._\-]/g, '_');
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        res.setHeader('Content-Disposition', `attachment; filename="${nombreLimpio}"`);
+        return res.send(buffer);
+    } catch (error) {
+        console.error('❌ Error al descargar escrito DOCX ensamblado:', error.message);
+        return res.status(500).json({ ok: false, error: 'No fue posible recuperar el archivo DOCX ensamblado.' });
     }
 });
 

@@ -534,101 +534,494 @@ Emite el dictamen forense completo con las Fases 1, 2 y 3.`;
 function limpiarTextoForenseCAJ(texto) {
     return String(texto || '')
         .replace(/\r\n/g, '\n')
-        .replace(/^```[a-zA-Z]*\s*/gm, '')
-        .replace(/```$/gm, '')
+        .replace(/\r/g, '\n')
+        .replace(/^```[a-zA-Z]*\s*$/gm, '')
         .replace(/^#{1,6}\s+/gm, '')
         .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-        .replace(/__([^_\n]+)__/g, '$1')
-        .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,;:)]|$)/g, '$1$2')
-        .replace(/^\s*[-*•]\s+/gm, '')
+        .replace(/__([^_\n]+)__/g, '$1') .replace(/(^\vert{}\s)\*([^*\n]+)\*(?=\s\vert{}[.,;:)]\vert{}$)/g, '$1$2')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
 
-/**
- * PRODUCTO 2: Confecciona el Borrador Forense formal para la OJV (Fase 4)
- */
-async function confeccionarEscritoJudicial(caso, tipoEscritoSolicitado, informePrevio, opciones = {}) {
+function obtenerModeloRedaccionCAJ() {
+    return String(process.env.MODELO_REDACCION_LEGAL || MODELO).trim();
+}
+
+function extraerJsonDesdeRespuestaIA(contenido) {
+    const limpio = String(contenido || '')
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```\s*$/i, '')
+        .trim();
+
+    try {
+        return JSON.parse(limpio);
+    } catch (_) {
+        const inicio = limpio.indexOf('{');
+        const fin = limpio.lastIndexOf('}');
+        if (inicio !== -1 && fin > inicio) {
+            return JSON.parse(limpio.slice(inicio, fin + 1));
+        }
+        throw new Error('La IA no devolvió un JSON válido.');
+    }
+}
+
+async function llamarOpenRouterJsonCAJ(messages, maxTokens = 2400, temperature = 0.05) {
+    const modeloActivo = obtenerModeloRedaccionCAJ();
+    const payloadBase = {
+        model: modeloActivo,
+        messages,
+        temperature,
+        max_tokens: maxTokens
+    };
+
+    try {
+        const response = await axios.post(
+            'https://openrouter.ai/api/v1/chat/completions',
+            {
+                ...payloadBase,
+                response_format: { type: 'json_object' }
+            },
+            { headers: obtenerHeadersOpenRouter() }
+        );
+        return extraerJsonDesdeRespuestaIA(response.data.choices[0].message.content);
+    } catch (error) {
+        const status = error?.response?.status;
+        if (status === 400 || status === 422) {
+            const retry = await axios.post(
+                'https://openrouter.ai/api/v1/chat/completions',
+                payloadBase,
+                { headers: obtenerHeadersOpenRouter() }
+            );
+            return extraerJsonDesdeRespuestaIA(retry.data.choices[0].message.content);
+        }
+        throw error;
+    }
+}
+
+function construirContextoExpedienteCompletoCAJ(caso, tipoEscritoSolicitado, documentosTexto) {
+    const relatoHechos = Array.isArray(caso.hechos)
+        ? caso.hechos.join('\n')
+        : String(caso.hechos || caso.relato_hechos || 'Sin relato manual registrado');
+
+    const nombreUsuario = caso.usuario_nombre || caso.usuario?.nombre || 'No informado';
+    const rutUsuario = caso.rut_titular || caso.usuario_rut || caso.usuario?.rut || 'No informado';
+    const domicilioUsuario = caso.usuario_domicilio || caso.usuario?.domicilio || 'No informado';
+    const comunaUsuario = caso.usuario_comuna || caso.usuario?.comuna || '';
+    const profesionUsuario = caso.usuario_profesion || caso.usuario?.profesion || 'No informada';
+    const correoUsuario = caso.usuario_correo || caso.usuario?.correo || 'No informado';
+    const telefonoUsuario = caso.usuario_telefono || caso.usuario?.telefono || caso.telefono || 'No informado';
+
+    const nombreContraparte = caso.contraparte_nombre || caso.contraparte?.nombre || 'No informada en ficha inicial';
+    const rutContraparte = caso.contraparte_rut || caso.contraparte?.rut || 'No informado en ficha inicial';
+    const domicilioContraparte = caso.contraparte_domicilio || caso.contraparte?.domicilio || 'No informado en ficha inicial';
+
+    const tribunal = caso.tribunal || caso.datos_causa?.tribunal || 'Determinar según antecedentes';
+    const rit = caso.rit || caso.datos_causa?.rit || 'No informado en ficha inicial';
+    const ruc = caso.ruc || caso.datos_causa?.ruc || 'No informado en ficha inicial';
+    const rol = caso.rol || caso.datos_causa?.rol || 'No informado en ficha inicial';
+    const caratula = caso.caratula || caso.datos_causa?.caratula || 'No informada en ficha inicial';
+
+    return `TIPO DE ESCRITO SOLICITADO POR EL ASESOR (MANDA SOBRE CUALQUIER ADJUNTO): ${tipoEscritoSolicitado || 'Determinar según antecedentes'}
+MATERIA: ${caso.materia || 'Determinar según antecedentes'}
+TRIBUNAL: ${tribunal}
+RIT: ${rit} | RUC: ${ruc} | ROL: ${rol}
+CARÁTULA: ${caratula}
+
+PATROCINADO CAJ (NUESTRO REPRESENTADO):
+- Nombre: ${nombreUsuario}
+- RUT: ${rutUsuario}
+- Profesión u oficio: ${profesionUsuario}
+- Domicilio: ${domicilioUsuario}${comunaUsuario ? `, ${comunaUsuario}` : ''}
+- Teléfono: ${telefonoUsuario} | Correo: ${correoUsuario}
+
+CONTRAPARTE (VERIFICAR Y COMPLETAR CON DOCUMENTOS ADJUNTOS Y DICTAMEN):
+- Nombre: ${nombreContraparte}
+- RUT: ${rutContraparte}
+- Domicilio: ${domicilioContraparte}
+
+RELATO DE HECHOS DEL USUARIO / ENTREVISTA:
+${relatoHechos}
+
+DOCUMENTOS PROBATORIOS ADJUNTOS AL EXPEDIENTE:
+${documentosTexto}`;
+}
+
+function sanitizarNombreArchivoDocxCAJ(titulo) {
+    const limpio = String(titulo || 'Escrito_CAJ')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_\- ]/g, ' ')
+        .replace(/\s+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 75);
+    return `${limpio || 'Escrito_CAJ'}.docx`;
+}
+
+async function extraerMapaProcesalVerificadoCAJ({
+    contextoExpediente,
+    tipoEscritoSolicitado,
+    escritoBase,
+    nombreEscritoBase,
+    informePrevio,
+    normativaVerificada
+}) {
+    const promptSistema = `Eres un Analista Procesal Senior de la Corporación de Asistencia Judicial (CAJ) de Chile.
+Tu única tarea es auditar todos los antecedentes del expediente y devolver un objeto JSON estricto con la ficha procesal verificada para redactar un escrito coherente y sin contradicciones.
+
+REGLAS CRÍTICAS DE INTEGRIDAD:
+1. NATURALEZA DEL ESCRITO: Respeta estrictamente el tipo de escrito solicitado por el asesor. Si hay minutas, resoluciones o demandas contrarias adjuntas, jamás cambies el tipo de escrito solicitado ni mezcles formatos.
+2. CERO CAMPOS "DESCONOCIDO" SI EL DATO EXISTE: Busca activamente nombres completos, RUT, domicilios, RIT, RUC, Tribunal, fechas y montos dentro de TODOS los documentos adjuntos, el escrito contrario y el dictamen previo antes de declarar un dato faltante.
+3. CERO ALUCINACIONES: Si un dato efectivamente no figura en ninguna fuente, colócalo como "[POR COMPLETAR: descripción breve]" y regístralo en el arreglo "alertas_faltantes".
+4. IDENTIDAD Y ROL PROCESAL: Determina con precisión quién es nuestro representado CAJ y cuál es su rol procesal exacto (Demandante/Solicitante o Demandado/Requerido) en la actuación solicitada.
+5. PRUEBA DOCUMENTAL LIMPIA: Separa con claridad número de folio, fecha y descripción de cada documento; nunca pegues textos ni fechas entre sí.
+
+Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
+{
+  "naturaleza_escrito": "",
+  "calidad_procesal_patrocinado": "",
+  "tribunal": "",
+  "rit": "",
+  "ruc": "",
+  "rol": "",
+  "materia": "",
+  "caratula": "",
+  "patrocinado": {
+    "nombre": "",
+    "rut": "",
+    "profesion": "",
+    "domicilio": "",
+    "comuna": "",
+    "correo": "",
+    "telefono": ""
+  },
+  "contraparte": {
+    "nombre": "",
+    "rut": "",
+    "domicilio": "",
+    "comuna": "",
+    "representante": ""
+  },
+  "beneficiarios_o_nna": [],
+  "hechos_cronologicos": [],
+  "pretensiones_contrarias_a_controvertir": [],
+  "estrategia_y_peticiones_concretas": [],
+  "prueba_documental": [
+    {
+      "numero": 1,
+      "fecha": "",
+      "folio": "",
+      "descripcion": "",
+      "glosa_judicial": ""
+    }
+  ],
+  "normas_aplicables": [],
+  "alertas_faltantes": []
+}`;
+
+    const bloqueEscritoBase = escritoBase
+        ? `\nESCRITO BASE / DEMANDA CONTRARIA${nombreEscritoBase ? ` (${nombreEscritoBase})` : ''}:\n"""\n${escritoBase.slice(0, 12000)}\n"""\n`
+        : '';
+
+    const bloqueNormativa = normativaVerificada
+        ? `\nNORMATIVA VIGENTE VERIFICADA:\n"""\n${normativaVerificada.slice(0, 8000)}\n"""\n`
+        : '';
+
+    const promptUsuario = `${contextoExpediente}
+${bloqueEscritoBase}${bloqueNormativa}
+DICTAMEN PREVIO (FASES 1, 2 Y 3):
+${String(informePrevio || 'Sin informe previo').slice(0, 12000)}
+
+Construye el JSON de Mapa Procesal Verificado para el escrito: "${tipoEscritoSolicitado || 'Escrito judicial según antecedentes'}".`;
+
+    return await llamarOpenRouterJsonCAJ(
+        [
+            { role: 'system', content: promptSistema },
+            { role: 'user', content: promptUsuario }
+        ],
+        2400,
+        0.05
+    );
+}
+
+async function ejecutarModoPlantillaDocxCAJ({
+    caso,
+    tipoEscritoSolicitado,
+    modelo,
+    contextoExpediente,
+    escritoBase,
+    nombreEscritoBase,
+    informePrevio,
+    normativaVerificada,
+    fichaVerificada
+}) {
+    const { ensamblarDocxDesdePlantilla } = require('./motor_plantillas_docx_caj');
+    const inspeccion = modelo.inspeccionDocx;
+
+    const esquemaValores = {};
+    for (const campo of (inspeccion.camposSimples || [])) {
+        esquemaValores[campo] = '';
+    }
+    for (const cond of (inspeccion.condicionales || [])) {
+        esquemaValores[cond] = false;
+    }
+    for (const bucle of (inspeccion.bucles || [])) {
+        const ejemploFila = {};
+        for (const subcampo of bucle.campos) {
+            ejemploFila[subcampo] = '';
+        }
+        esquemaValores[bucle.nombre] = [ejemploFila];
+    }
+
+    const promptSistema = `Eres un Redactor Forense Senior de la Corporación de Asistencia Judicial (CAJ) de Chile especializado en ensamblado automático de plantillas judiciales DOCX.
+
+Tu tarea es completar EXCLUSIVAMENTE los valores del JSON que exige la plantilla Word seleccionada, con redacción jurídica forense íntegra, coherente y lista para tribunal.
+
+REGLAS OBLIGATORIAS:
+1. Devuelve ÚNICAMENTE un objeto JSON válido con dos claves en el nivel raíz:
+   - "valores": objeto que contiene EXACTAMENTE las claves del esquema de la plantilla.
+   - "alertas_faltantes": arreglo de strings con datos reales que faltaron en el expediente.
+2. REDACCIÓN INTEGRAL EN CAMPOS EXTENSOS: Cuando un marcador corresponda a secciones narrativas o jurídicas (ej. HECHOS, RELATO, DERECHO, FUNDAMENTOS, PETITORIO, CONTROVERSIA, OTROSIES), redacta texto forense chileno completo, articulado en párrafos bien fundados y coherentes, sin abreviar ni resumir en telegramas.
+3. COHERENCIA CONTEXTUAL CON LA PLANTILLA: Lee el texto de referencia de la plantilla para respetar el formato exacto que espera cada marcador (si la frase ya incluye "don/doña", si va en mayúsculas, si espera solo el monto o una cláusula).
+4. BUCLES DE TABLAS: Si el esquema tiene arreglos (bucles), entrega un objeto completo por cada fila real del expediente (ej. documentos, folios, gastos, hijos) con sus subcampos separados y limpios.
+5. CERO CONTAMINACIÓN Y CERO INVENCIÓN: Usa solo antecedentes reales de este expediente y de la ficha procesal verificada. Si un dato puntual no existe en ninguna fuente, coloca "[POR COMPLETAR: dato]" en el campo y repórtalo en "alertas_faltantes".
+6. SIN MARKDOWN: No incluyas asteriscos (**), almohadillas (#) ni bloques de código dentro de los valores de texto.`;
+
+    const bloqueEscritoBase = escritoBase
+        ? `\nESCRITO BASE / DEMANDA CONTRARIA${nombreEscritoBase ? ` (${nombreEscritoBase})` : ''}:\n"""\n${escritoBase.slice(0, 12000)}\n"""\n`
+        : '';
+
+    const bloqueNormativa = normativaVerificada
+        ? `\nNORMATIVA VIGENTE VERIFICADA:\n"""\n${normativaVerificada.slice(0, 8000)}\n"""\n`
+        : '';
+
+    const promptUsuario = `ESQUEMA EXACTO DE MARCADORES QUE EXIGE LA PLANTILLA "${modelo.titulo || 'Plantilla DOCX'}":
+${JSON.stringify({ valores: esquemaValores, alertas_faltantes: [] }, null, 2)}
+
+TEXTO DE REFERENCIA DE LA PLANTILLA WORD (SOLO PARA ENTENDER DÓNDE VA CADA MARCADOR):
+"""
+${String(modelo.texto || '').slice(0, 12000)}
+"""
+
+MAPA PROCESAL VERIFICADO DEL EXPEDIENTE:
+${JSON.stringify(fichaVerificada || {}, null, 2)}
+
+ANTECEDENTES DEL EXPEDIENTE:
+${contextoExpediente}
+${bloqueEscritoBase}${bloqueNormativa}
+DICTAMEN PREVIO:
+${String(informePrevio || 'Sin informe previo').slice(0, 10000)}
+
+Completa íntegramente el JSON de valores para ensamblar el documento final del tipo "${tipoEscritoSolicitado || modelo.tipo || 'Escrito Judicial'}".`;
+
+    const respuestaJson = await llamarOpenRouterJsonCAJ(
+        [
+            { role: 'system', content: promptSistema },
+            { role: 'user', content: promptUsuario }
+        ],
+        Number(process.env.MAX_TOKENS_PLANTILLA_DOCX) || 5500,
+        0.1
+    );
+
+    const valores = respuestaJson && typeof respuestaJson.valores === 'object' && respuestaJson.valores !== null
+        ? respuestaJson.valores
+        : respuestaJson;
+
+    const alertasModelo = Array.isArray(respuestaJson?.alertas_faltantes)
+        ? respuestaJson.alertas_faltantes.map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+
+    const alertasFicha = Array.isArray(fichaVerificada?.alertas_faltantes)
+        ? fichaVerificada.alertas_faltantes.map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+
+    const alertasFaltantes = Array.from(new Set([...alertasFicha, ...alertasModelo]));
+
+    const resultadoEnsamblado = await ensamblarDocxDesdePlantilla(
+        modelo.buffer,
+        valores,
+        inspeccion
+    );
+
+    const nombreUsuario = caso.usuario_nombre || caso.usuario?.nombre || 'Usuario_CAJ';
+    const tituloBase = `${tipoEscritoSolicitado || modelo.titulo || 'Escrito_CAJ'} - ${nombreUsuario}`;
+
+    return {
+        modo: 'plantilla_docx',
+        escrito: resultadoEnsamblado.textoExtraido || 'Documento DOCX ensamblado correctamente.',
+        docxBuffer: resultadoEnsamblado.buffer,
+        nombreArchivoDocx: sanitizarNombreArchivoDocxCAJ(tituloBase),
+        camposCompletados: resultadoEnsamblado.datosAplicados,
+        fichaVerificada,
+        alertasFaltantes
+    };
+}
+
+async function ejecutarModoRedaccionInteligenteCAJ({
+    caso,
+    tipoEscritoSolicitado,
+    modelo,
+    contextoExpediente,
+    escritoBase,
+    nombreEscritoBase,
+    informePrevio,
+    normativaVerificada,
+    fichaVerificada
+}) {
+    const bloqueModeloEstilo = modelo && modelo.texto
+        ? `\nMODELO DE REFERENCIA DE ESTILO Y ESTRUCTURA (SIN MARCADORES — "${modelo.titulo || 'Modelo'}"):
+Úsalo ÚNICAMENTE como referencia de estilo forense, orden de capítulos y fórmulas rituales.
+PROHIBIDO arrastrar nombres, RUT, RIT, fechas, folios, hechos o montos del caso antiguo que aparecen en este modelo.
+PROHIBIDO cambiar el tipo de escrito solicitado ("${tipoEscritoSolicitado || 'Escrito Judicial'}") aunque el modelo sea de otra actuación.
+"""
+${String(modelo.texto).trim().slice(0, 12000)}
+"""\n`
+        : '';
+
+    const bloqueEscritoBase = escritoBase
+        ? `\nESCRITO BASE / DEMANDA CONTRARIA A CONTESTAR O RESPONDER${nombreEscritoBase ? ` (${nombreEscritoBase})` : ''}:\n"""\n${escritoBase.slice(0, 12000)}\n"""\n`
+        : '';
+
+    const bloqueNormativa = normativaVerificada
+        ? `\nNORMATIVA VIGENTE VERIFICADA DESDE BASE DE DATOS:\n"""\n${normativaVerificada.slice(0, 9000)}\n"""\n`
+        : '';
+
+    const promptSistema = `Eres un Abogado Litigante y Redactor Forense Senior de la Corporación de Asistencia Judicial (CAJ) de Chile.
+Tu misión es redactar un ESCRITO JUDICIAL ÍNTEGRO, COHERENTE, AUTOCONTENIDO y listo para ingresar en la Oficina Judicial Virtual (OJV) del Poder Judicial chileno.
+
+REGLAS ABSOLUTAS DE COHERENCIA Y RACIONALIZACIÓN JURÍDICA:
+1. UNIDAD Y NATURALEZA DEL ESCRITO:
+   - Redacta UNA SOLA PIEZA PROCESAL coherente de principio a fin, correspondiente exactamente a: "${tipoEscritoSolicitado || 'Escrito judicial según antecedentes'}".
+   - JAMÁS mezcles dos escritos distintos (por ejemplo, nunca combines una Minuta de Audiencia con una Contestación o Demanda salvo que se pida expresamente).
+2. FUENTE DE VERDAD ÚNICA (MAPA PROCESAL VERIFICADO):
+   - Respeta estrictamente la identidad, RUT, domicilios, Tribunal, RIT/RUC y rol procesal del MAPA PROCESAL VERIFICADO.
+   - NUNCA escribas "DESCONOCIDO" si el nombre o dato existe en el expediente, los adjuntos o el dictamen. Si un dato genuinamente no existe en ninguna fuente, usa "[POR COMPLETAR: descripción]".
+3. RAZONAMIENTO JURÍDICO COMPLETO (NO RESUMIR NI RECORTAR):
+   - Exposición de hechos cronológica, circunstanciada, en prosa forense clara y persuasiva, conectando cada hecho relevante con la prueba documental del expediente.
+   - Si existe escrito contrario o demanda base, hazte cargo ordenadamente de cada pretensión, monto y afirmación contraria, negando lo improcedente y fundando nuestra tesis jurídica.
+   - Fundamentos de derecho sustantivos y procesales bien desarrollados, aplicando la normativa vigente al caso concreto (sin inventar números de ley ni artículos).
+   - Petitorio líquido, exacto y congruente con el cuerpo del escrito y con la suma.
+   - Otrosíes completos y coherentes con la suma (documentos con glosa formal limpia, privilegio de pobreza Ley N° 17.995, patrocinio y poder art. 6 Ley N° 18.120, forma de notificación si procede).
+4. PRESENTACIÓN LIMPIA Y ESTRUCTURADA:
+   - Entrega única y exclusivamente el texto del escrito desde la carátula/suma hasta el último otrosí (sin saludos, sin notas del asistente ni comentarios finales).
+   - NO uses asteriscos (** o *), almohadillas (#), guiones bajos (__) ni bloques de código.
+   - Usa MAYÚSCULAS sostenidas para encabezados principales (EN LO PRINCIPAL, PRIMER OTROSÍ, S.J.L., I. LOS HECHOS, II. EL DERECHO, POR TANTO, RUEGO A US.).
+   - Si el tipo de escrito es una Minuta o requiere un cuadro de prueba documental o tabla de gastos, presenta ese cuadro únicamente como tabla limpia con barras verticales (| Columna 1 | Columna 2 |) sin pegar fechas ni folios.`;
+
+    const promptUsuario = `MAPA PROCESAL VERIFICADO (FUENTE DE VERDAD DE IDENTIDADES, ROLES Y HECHOS):
+${JSON.stringify(fichaVerificada || {}, null, 2)}
+
+EXPEDIENTE COMPLETO:
+${contextoExpediente}
+${bloqueEscritoBase}${bloqueModeloEstilo}${bloqueNormativa}
+DICTAMEN JURÍDICO PREVIO (FASES 1, 2 Y 3):
+${String(informePrevio || 'Sin informe previo').slice(0, 12000)}
+
+Redacta ahora el borrador formal completo, íntegro y coherente de "${tipoEscritoSolicitado || 'Escrito judicial según antecedentes'}".`;
+
+    const response = await axios.post('https://openrouter.ai/api/v1/chat/completions', {
+        model: obtenerModeloRedaccionCAJ(),
+        messages: [
+            { role: 'system', content: promptSistema },
+            { role: 'user', content: promptUsuario }
+        ],
+        temperature: 0.15,
+        max_tokens: Number(process.env.MAX_TOKENS_ESCRITO) || 6000
+    }, {
+        headers: obtenerHeadersOpenRouter()
+    });
+
+    const textoLimpio = limpiarTextoForenseCAJ(response.data.choices[0].message.content);
+    const alertasFaltantes = Array.isArray(fichaVerificada?.alertas_faltantes)
+        ? fichaVerificada.alertas_faltantes.map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+
+    return {
+        modo: 'redaccion_inteligente',
+        escrito: textoLimpio,
+        docxBuffer: null,
+        nombreArchivoDocx: null,
+        camposCompletados: null,
+        fichaVerificada,
+        alertasFaltantes
+    };
+}
+
+async function confeccionarEscritoDual(caso, tipoEscritoSolicitado, informePrevio, opciones = {}) {
     const documentosTexto = formatearDocumentosAdjuntos(caso.documentos_probatorios);
     const modelo = opciones.modelo && typeof opciones.modelo === 'object' ? opciones.modelo : null;
     const escritoBase = String(opciones.escritoBase || '').trim();
     const nombreEscritoBase = String(opciones.nombreEscritoBase || '').trim();
     const normativaVerificada = String(opciones.normativaVerificada || '').trim();
+    const contextoExpediente = construirContextoExpedienteCompletoCAJ(
+        caso,
+        tipoEscritoSolicitado,
+        documentosTexto
+    );
 
-    const bloqueModeloPrompt = modelo && modelo.texto
-        ? `\nPLANTILLA / MODELO JURÍDICO BASE OBLIGATORIO (${modelo.tipo || 'Modelo'} - "${modelo.titulo || 'Plantilla'}"):\n"""\n${String(modelo.texto).trim().slice(0, 14000)}\n"""\n`
-        : '';
+    let fichaVerificada = null;
+    try {
+        fichaVerificada = await extraerMapaProcesalVerificadoCAJ({
+            contextoExpediente,
+            tipoEscritoSolicitado,
+            escritoBase,
+            nombreEscritoBase,
+            informePrevio,
+            normativaVerificada
+        });
+    } catch (errFicha) {
+        console.warn('⚠️ No se pudo generar el Mapa Procesal Verificado JSON, continuando con contexto directo:', errFicha.message);
+        fichaVerificada = null;
+    }
 
-    const bloqueEscritoBasePrompt = escritoBase
-        ? `\nESCRITO BASE / DEMANDA CONTRARIA A CONTESTAR O RESPONDER${nombreEscritoBase ? ` (${nombreEscritoBase})` : ''}:\n"""\n${escritoBase.slice(0, 14000)}\n"""\n`
-        : '';
-
-    const bloqueNormativaPrompt = normativaVerificada
-        ? `\nNORMATIVA VIGENTE VERIFICADA DESDE BASE DE DATOS:\n"""\n${normativaVerificada.slice(0, 10000)}\n"""\n`
-        : '';
-
-    const instruccionModeloObligatoria = modelo && modelo.texto
-        ? `2. FIDELIDAD ESTRICTA A LA PLANTILLA / MODELO BASE PROPORCIONADO:
-   - Toma el texto de PLANTILLA / MODELO JURÍDICO BASE OBLIGATORIO como molde exacto de diagramación, redacción ritual, encabezados, orden de secciones, numeración romana o arábiga, estilo de suma, fórmulas de petitorio y otrosíes.
-   - NO reescribas ni inventes una estructura distinta a la del modelo entregado: conserva literalmente sus cláusulas, frases rituales y encabezados, reemplazando únicamente los datos variables (nombres, RUT, domicilios, tribunal, RIT/RUC, fechas, montos, hechos y fundamentos concretos) por los antecedentes reales de este expediente.
-   - PROHIBICIÓN CRÍTICA DE CONTAMINACIÓN: Jamás dejes nombres, apellidos, RUT, domicilios, fechas, montos, RIT o hechos del caso antiguo que venían en el modelo.`
-        : `2. ESTRUCTURA FORENSE CHILENA ESTÁNDAR:
-   - Organiza el escrito con Suma formal completa (EN LO PRINCIPAL; PRIMER OTROSÍ; SEGUNDO OTROSÍ, etc.), encabezamiento ante el Tribunal competente, comparecencia completa, exposición ordenada de hechos (I. LOS HECHOS), fundamentos de derecho (II. EL DERECHO), petitorio líquido (POR TANTO / RUEGO A US.) y otrosíes.`;
-
-    const promptSistema = `Eres un Redactor Forense Senior de la Corporación de Asistencia Judicial (CAJ) en Chile.
-Tu misión es redactar el BORRADOR FORMAL DE ESCRITO JUDICIAL listo para ingresar en la Oficina Judicial Virtual (OJV) del Poder Judicial chileno.
-
-REGLAS DE FORMATO Y PRESENTACIÓN LIMPIA (OBLIGATORIAS):
-- TEXTO PLANO DE TRIBUNAL: Queda estrictamente prohibido usar sintaxis Markdown. NUNCA uses asteriscos (** o *), almohadillas (#), guiones bajos (__), viñetas con guiones, tablas ASCII ni bloques de código.
-- PROSA FORENSE CONTINUA: Redacta en párrafos formales continuos, sin paréntesis aclaratorios innecesarios, sin notas del asistente, sin introducciones previas ("Aquí tiene el escrito...") ni despedidas finales. Entrega única y exclusivamente el texto del escrito desde la suma hasta el último otrosí.
-- MAYÚSCULAS PARA TÍTULOS DE SECCIÓN: Usa MAYÚSCULAS sostenidas para los encabezados principales (EN LO PRINCIPAL, PRIMER OTROSÍ, S.J.L., I. LOS HECHOS, II. EL DERECHO, POR TANTO, RUEGO A US.) en lugar de asteriscos o símbolos.
-
-REGLAS DE CONFECCIÓN PROCESAL ESTRICTAS:
-1. CALIDAD PROCESAL Y COHERENCIA CON EL TIPO DE ESCRITO:
-   - Ajusta la redacción exactamente al tipo de escrito solicitado (ej. Demanda, Contestación de Demanda, Excepciones, Réplica, Dúplica, Incidente o Téngase Presente).
-   - Nuestro usuario patrocinado por la CAJ es: ${caso.usuario_nombre || caso.usuario?.nombre || 'el usuario indicado en el expediente'}. Si el escrito es una Contestación o defensa frente a un escrito base acompañado, redacta en calidad de DEMANDADO / REQUERIDO controvirtiendo los hechos y peticiones de la contraparte.
-${instruccionModeloObligatoria}
-3. CONTROVERSIA DEL ESCRITO BASE / DEMANDA CONTRARIA (SI SE PROPORCIONA):
-   - Hazte cargo ordenadamente de cada hecho, monto y pretensión expuesta en el escrito contrario, negando lo improcedente, precisando los hechos reales de nuestro patrocinado y fundamentando el rechazo o acogimiento parcial según corresponda.
-4. FUNDAMENTOS DE DERECHO (CERO ALUCINACIONES):
-   - Articulación jurídica sustantiva y adjetiva precisa. Prioriza los artículos entregados en NORMATIVA VIGENTE VERIFICADA si existen y nunca inventes números de ley o artículo.
-5. PETITORIO Y OTROSÍES ACCESORIOS:
-   - Petitorio líquido, preciso y conclusivo coherente con la acción o defensa.
-   - Incorpora los documentos probatorios adjuntos en el otrosí respectivo con su glosa judicial formal, y el privilegio de pobreza y patrocinio y poder de la CAJ (Ley N° 17.995 y art. 6 Ley N° 18.120) cuando corresponda.`;
-
-    const promptUsuario = `EXPEDIENTE JUDICIAL:
-RUT Titular: ${caso.rut_titular || caso.usuario_rut || 'S/R'}
-Usuario patrocinado CAJ: ${caso.usuario_nombre || caso.usuario?.nombre || 'No informado'} (RUT: ${caso.usuario_rut || caso.usuario?.rut || 'S/R'})
-Contraparte: ${caso.contraparte_nombre || caso.contraparte?.nombre || 'No informada'}
-Tipo de escrito solicitado: ${tipoEscritoSolicitado || 'Demanda correspondiente según antecedentes'}
-Materia: ${caso.materia || 'Determinar según documentos'}
-Tribunal: ${caso.tribunal || caso.datos_causa?.tribunal || 'Determinar según documentos'}
-
-DATOS DE LOS DOCUMENTOS ADJUNTOS:
-${documentosTexto}
-${bloqueEscritoBasePrompt}${bloqueModeloPrompt}${bloqueNormativaPrompt}
-ANÁLISIS PREVIO DEL INFORME (FASES 1, 2 Y 3):
-${informePrevio || 'Sin informe previo'}
-
-Redacta el borrador formal de escrito judicial completo en texto forense limpio sin asteriscos ni símbolos Markdown.`;
+    const usarModoPlantillaDocx = Boolean(
+        modelo &&
+        modelo.esPlantillaConMarcadores &&
+        Buffer.isBuffer(modelo.buffer) &&
+        modelo.inspeccionDocx &&
+        modelo.inspeccionDocx.esPlantillaConMarcadores
+    );
 
     try {
-        const response = await axios.post('https://openrouter.ai/api/v1/chat/completions', {
-            model: MODELO,
-            messages: [
-                { role: 'system', content: promptSistema },
-                { role: 'user', content: promptUsuario }
-            ],
-            temperature: 0.1
-        }, {
-            headers: obtenerHeadersOpenRouter()
-        });
+        if (usarModoPlantillaDocx) {
+            return await ejecutarModoPlantillaDocxCAJ({
+                caso,
+                tipoEscritoSolicitado,
+                modelo,
+                contextoExpediente,
+                escritoBase,
+                nombreEscritoBase,
+                informePrevio,
+                normativaVerificada,
+                fichaVerificada
+            });
+        }
 
-        return limpiarTextoForenseCAJ(response.data.choices[0].message.content);
+        return await ejecutarModoRedaccionInteligenteCAJ({
+            caso,
+            tipoEscritoSolicitado,
+            modelo,
+            contextoExpediente,
+            escritoBase,
+            nombreEscritoBase,
+            informePrevio,
+            normativaVerificada,
+            fichaVerificada
+        });
     } catch (error) {
         const detalle = error.response ? JSON.stringify(error.response.data) : error.message;
         throw new Error(`Error al confeccionar escrito judicial: ${detalle}`);
     }
+}
+
+async function confeccionarEscritoJudicial(caso, tipoEscritoSolicitado, informePrevio, opciones = {}) {
+    const resultado = await confeccionarEscritoDual(
+        caso,
+        tipoEscritoSolicitado,
+        informePrevio,
+        opciones
+    );
+    return resultado.escrito;
 }
 
 module.exports = {
@@ -636,6 +1029,7 @@ module.exports = {
     analizarMensajeWhatsAppCAJ,
     generarInformeJuridico,
     confeccionarEscritoJudicial,
+    confeccionarEscritoDual,
     generarDictamenYEscrito: async (caso, tipo, opciones = {}) => {
         const inf = await generarInformeJuridico(caso, opciones);
         const esc = await confeccionarEscritoJudicial(caso, tipo, inf, opciones);

@@ -336,12 +336,30 @@ async function obtenerTextoModelo(id) {
         datos.nombre
     );
 
+    const { inspeccionarMarcadoresDocx } = require('./motor_plantillas_docx_caj');
+    const esDocx = String(datos.formato || '').toLowerCase() === '.docx';
+    const inspeccionDocx = esDocx
+        ? inspeccionarMarcadoresDocx(buffer)
+        : {
+            esPlantillaConMarcadores: false,
+            delimitadores: { start: '{', end: '}' },
+            camposSimples: [],
+            bucles: [],
+            condicionales: [],
+            totalMarcadores: 0,
+            totalCoincidencias: 0
+        };
+
     return {
         id: documento.id,
+        nombre: datos.nombre || `${datos.titulo || 'modelo'}${datos.formato || ''}`,
         titulo: datos.titulo || datos.nombre,
         tipo: datos.tipo || 'Modelo Judicial',
         formato: datos.formato,
-        texto: extraccion.texto || ''
+        texto: extraccion.texto || '',
+        buffer: esDocx ? buffer : null,
+        inspeccionDocx,
+        esPlantillaConMarcadores: Boolean(inspeccionDocx.esPlantillaConMarcadores)
     };
 }
 
