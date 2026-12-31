@@ -398,36 +398,210 @@ Devuelve únicamente el JSON solicitado.`;
 /**
  * Normaliza y extrae el contenido íntegro de los documentos adjuntos
  */
-function formatearDocumentosAdjuntos(documentos) {
-    if (!documentos || documentos.length === 0) return 'No se han acompañado documentos aún.';
-
-    return documentos.map((doc, idx) => {
-        let d = doc;
-        if (typeof doc === 'string' && doc.startsWith('{')) {
-            try { d = JSON.parse(doc); } catch (e) {}
-        }
-
-        const nombre = d.nombre_archivo || d.nombreArchivo || d.nombre || 'Archivo adjunto';
-        const tipo = d.tipo_documento || d.tipo || 'Documento Probatorio';
-        const resumen = d.resumen_probatorio || d.resumen || d.glosa_para_otrosi || d.glosaOtrosi || 'Sin resumen';
-        const glosa = d.glosa_para_otrosi || d.glosaOtrosi || 'S/G';
-        const textoCompleto = d.texto_extraido || d.textoExtraido || '';
-
-        return `=======================================================
-[DOCUMENTO ADJUNTO #${idx + 1}]: ${tipo} (${nombre})
-- RESUMEN PROBATORIO Y DATOS EXTRAÍDOS:
-${resumen}
-
-- GLOSA FORENSE SUGERIDA PARA PRIMER OTROSÍ:
-"${glosa}"
-${textoCompleto ? `\n- TEXTO ÍNTEGRO DEL DOCUMENTO:\n${textoCompleto.slice(0, 3500)}` : ''}
-=======================================================`;
-    }).join('\n\n');
+function normalizarObjetoDocumentoCAJ(doc) {
+    let d = doc;
+    if (typeof doc === 'string' && doc.startsWith('{')) {
+        try { d = JSON.parse(doc); } catch (_) {}
+    }
+    return d && typeof d === 'object' ? d : {};
 }
 
-/**
- * PRODUCTO 1: Genera el Dictamen Técnico en 3 Fases (Ficha de Partes, Cronología y Hoja de Ruta CAJ)
- */
+function resolverRolYCuraduriaDocumentoCAJ(d) {
+    const nombre = String(d.nombre_archivo || d.nombreArchivo || d.nombre || 'Archivo adjunto').trim();
+    const glosa = String(d.glosa_para_otrosi || d.glosaOtrosi || '').trim();
+    const rolExplicito = String(d.rol_documental || '').trim();
+
+    let rol = rolExplicito;
+    if (!['expediente_ebook', 'prueba_documental', 'borrador_interno'].includes(rol)) {
+        if (d.es_ebook || /ebook|carpeta[_\s-]?judicial|expediente[_\s-]?completo/i.test(nombre)) {
+            rol = 'expediente_ebook';
+        } else if (/\b(minuta|borrador|plantilla|modelo|escrito_?caj|contestacion_?borrador)\b/i.test(nombre)) {
+            rol = 'borrador_interno';
+        } else {
+            rol = 'prueba_documental';
+        }
+    }
+
+    const esWhatsappSinCurar =
+        rol === 'prueba_documental' &&
+        typeof d.incluir_en_prueba !== 'boolean' &&
+        /^whatsapp_/i.test(nombre) &&
+        (!glosa || glosa === 'S/G') &&
+        String(d.estado_analisis || '').toLowerCase() !== 'analizado';
+
+    const incluirEnPrueba = rol === 'prueba_documental'
+        ? (typeof d.incluir_en_prueba === 'boolean' ? d.incluir_en_prueba : !esWhatsappSinCurar)
+        : false;
+
+    return {
+        nombre,
+        rol,
+        incluirEnPrueba,
+        esWhatsappSinCurar
+    };
+}
+
+function formatearDocumentosAdjuntos(documentos) {
+    if (!Array.isArray(documentos) || documentos.length === 0) {
+        return 'No se han acompañado documentos aún.';
+    }
+
+    const ebooks = [];
+    const pruebas = [];
+    const excluidos = [];
+
+    documentos.forEach((raw, idx) => {
+        const d = normalizarObjetoDocumentoCAJ(raw);
+        const meta = resolverRolYCuraduriaDocumentoCAJ(d);
+        const tipo = String(d.tipo_documento || d.tipo || 'Documento Adjunto').trim();
+        const resumen = String(d.resumen_probatorio || d.resumen || '').trim() || 'Sin resumen registrado';
+        const glosa = String(d.glosa_para_otrosi || d.glosaOtrosi || '').trim();
+        const notaAsesor = String(d.nota_asesor || '').trim();
+        const textoMemoria = String(d.texto_en_memoria || d.texto_extraido || d.textoExtraido || '').trim();
+
+        if (meta.rol === 'expediente_ebook') {
+            const dc = d.datos_causa_detectados && typeof d.datos_causa_detectados === 'object'
+                ? d.datos_causa_detectados
+                : {};
+            const cabeceraEbook = [
+                dc.tribunal ? `Tribunal: ${dc.tribunal}` : '',
+                dc.rit ? `RIT/ROL: ${dc.rit}` : '',
+                dc.ruc ? `RUC: ${dc.ruc}` : '',
+                dc.caratula ? `Carátula: ${dc.caratula}` : '',
+                dc.etapa ? `Etapa: ${dc.etapa}` : '',
+                dc.ultima_resolucion ? `Última resolución detectada: ${dc.ultima_resolucion}` : ''
+            ].filter(Boolean).join(' | ');
+
+            ebooks.push(`=======================================================
+[EXPEDIENTE JUDICIAL / EBOOK #${ebooks.length + 1}]: ${meta.nombre}
+- DATOS DE CAUSA DETECTADOS: ${cabeceraEbook || 'Revisar contenido íntegro'}
+- RESUMEN PROCESAL: ${resumen}
+${notaAsesor ? `- NOTA DEL ASESOR: ${notaAsesor}\n` : ''}${textoMemoria ? `- CONTENIDO DEL EXPEDIENTE (LECTURA EN MEMORIA):\n${textoMemoria.slice(0, 38000)}` : '- CONTENIDO: Sin texto digital extraído.'}
+=======================================================`);
+        } else if (meta.incluirEnPrueba) {
+            pruebas.push(`=======================================================
+[PRUEBA DOCUMENTAL CURADA #${pruebas.length + 1}]: ${tipo} (${meta.nombre})
+- RESUMEN PROBATORIO: ${resumen}
+- GLOSA JUDICIAL PARA OTROSÍ: "${glosa || `Documento denominado ${meta.nombre}.`}"
+${notaAsesor ? `- NOTA DEL ASESOR: ${notaAsesor}\n` : ''}${textoMemoria ? `- CONTENIDO RELEVANTE DEL DOCUMENTO:\n${textoMemoria.slice(0, 6000)}` : ''}
+=======================================================`);
+        } else {
+            const motivo = meta.rol === 'borrador_interno'
+                ? 'Borrador / Minuta interna'
+                : (meta.esWhatsappSinCurar ? 'Archivo WhatsApp sin curar ni clasificar' : 'Excluido de prueba por el asesor');
+            excluidos.push(`- [EXCLUIDO #${idx + 1}] ${meta.nombre} (${motivo}) — PROHIBIDO ofrecer en otrosí o tabla de prueba.`);
+        }
+    });
+
+    const bloques = [];
+
+    if (ebooks.length > 0) {
+        bloques.push(`SECCION A — EXPEDIENTE JUDICIAL / EBOOK DEL TRIBUNAL (FUENTE PRINCIPAL DE HECHOS, FOLIOS Y RESOLUCIONES VIGENTES; NO OFRECER INTEGRO COMO PRUEBA):\n${ebooks.join('\n\n')}`);
+    }
+
+    if (pruebas.length > 0) {
+        bloques.push(`SECCION B — PRUEBA DOCUMENTAL CURADA (UNICOS DOCUMENTOS AUTORIZADOS PARA OFRECER EN OTROSI O TABLA DE PRUEBA):\n${pruebas.join('\n\n')}`);
+    } else {
+        bloques.push('SECCION B — PRUEBA DOCUMENTAL CURADA:\nNo hay documentos marcados actualmente para ofrecer en el otrosí de prueba. No agregues ni inventes archivos excluidos.');
+    }
+
+    if (excluidos.length > 0) {
+        bloques.push(`SECCION C — DOCUMENTOS INTERNOS O EXCLUIDOS (NO OFRECER COMO PRUEBA):\n${excluidos.join('\n')}`);
+    }
+
+    return bloques.join('\n\n');
+}
+
+function extraerDatosEbookDesdeDocumentosCAJ(documentos) {
+    if (!Array.isArray(documentos)) {
+        return {};
+    }
+    for (const raw of documentos) {
+        const d = normalizarObjetoDocumentoCAJ(raw);
+        const meta = resolverRolYCuraduriaDocumentoCAJ(d);
+        if (meta.rol === 'expediente_ebook' && d.datos_causa_detectados && typeof d.datos_causa_detectados === 'object') {
+            return d.datos_causa_detectados;
+        }
+    }
+    return {};
+}
+
+function extraerDatosExpedienteUnificadosCAJ(caso, opciones = {}) {
+    const fp = caso.ficha_personal && typeof caso.ficha_personal === 'object' ? caso.ficha_personal : {};
+    const fj = caso.ficha_juridica && typeof caso.ficha_juridica === 'object' ? caso.ficha_juridica : {};
+    const ebook = extraerDatosEbookDesdeDocumentosCAJ(caso.documentos_probatorios);
+    const perfil = (opciones.perfilAbogado && typeof opciones.perfilAbogado === 'object')
+        ? opciones.perfilAbogado
+        : ((caso.abogado_patrocinante && typeof caso.abogado_patrocinante === 'object') ? caso.abogado_patrocinante : {});
+
+    const nombreDesdeFicha = [fp.nombres, fp.apellido1, fp.apellido2]
+        .map((x) => String(x || '').trim())
+        .filter(Boolean)
+        .join(' ');
+
+    const nombreUsuario = nombreDesdeFicha || caso.usuario_nombre || caso.nombre || caso.usuario?.nombre || 'No informado';
+    const rutUsuario = caso.usuario_rut || (caso.rut_titular && caso.rut_titular !== 'SIN-RUT' ? caso.rut_titular : '') || caso.usuario?.rut || 'No informado';
+    const domicilioUsuario = caso.domicilio || caso.usuario_domicilio || caso.usuario?.domicilio || 'No informado';
+    const comunaUsuario = fp.comuna || caso.usuario_comuna || caso.usuario?.comuna || '';
+    const profesionUsuario = fp.profesion || caso.usuario_profesion || caso.usuario?.profesion || 'No informada';
+    const estadoCivilUsuario = fp.estadoCivil || 'No informado';
+    const nacionalidadUsuario = fp.nacionalidad || 'Chilena';
+    const correoUsuario = fp.email || caso.usuario_correo || caso.usuario?.correo || 'No informado';
+    const telefonoUsuario = caso.telefono_contacto || caso.telefono_verificado || caso.telefono || fp.telefonoFijo || caso.usuario?.telefono || 'No informado';
+
+    const nombreContraparte = caso.contraparte_nombre || (typeof caso.contraparte === 'string' ? caso.contraparte : caso.contraparte?.nombre) || 'No informada en ficha inicial';
+    const rutContraparte = caso.contraparte_rut || caso.contraparte?.rut || 'No informado en ficha inicial';
+    const domicilioContraparte = caso.contraparte_domicilio || caso.contraparte?.domicilio || 'No informado en ficha inicial';
+
+    const tribunal = caso.tribunal || caso.datos_causa?.tribunal || ebook.tribunal || 'Determinar según antecedentes';
+    const rit = fj.numeroCausa || caso.rit || caso.datos_causa?.rit || ebook.rit || 'No informado en ficha inicial';
+    const ruc = fj.ruc || caso.ruc || caso.datos_causa?.ruc || ebook.ruc || 'No informado en ficha inicial';
+    const rol = caso.rol || caso.datos_causa?.rol || '';
+    const caratula = fj.caratula || caso.caratula || caso.datos_causa?.caratula || ebook.caratula || 'No informada en ficha inicial';
+    const calidadProcesal = fj.calidad || 'Determinar según antecedentes y tipo de escrito';
+    const fechaAudiencia = fj.audiencia || '';
+    const estadoProcesal = fj.estado || ebook.etapa || 'En tramitación';
+    const ultimaResolucionEbook = ebook.ultima_resolucion || '';
+    const consultaJuridica = fj.consulta || '';
+    const observacionesEntrevista = fj.observaciones || '';
+
+    return {
+        nombreUsuario,
+        rutUsuario,
+        domicilioUsuario,
+        comunaUsuario,
+        profesionUsuario,
+        estadoCivilUsuario,
+        nacionalidadUsuario,
+        correoUsuario,
+        telefonoUsuario,
+        nombreContraparte,
+        rutContraparte,
+        domicilioContraparte,
+        tribunal,
+        rit,
+        ruc,
+        rol,
+        caratula,
+        calidadProcesal,
+        fechaAudiencia,
+        estadoProcesal,
+        ultimaResolucionEbook,
+        consultaJuridica,
+        observacionesEntrevista,
+        abogado: {
+            nombre: String(perfil.nombre || '').trim(),
+            rut: String(perfil.rut || '').trim(),
+            domicilio: String(perfil.domicilio || '').trim(),
+            correo: String(perfil.correo || '').trim(),
+            telefono: String(perfil.telefono || '').trim(),
+            centro: String(perfil.centro || 'Corporación de Asistencia Judicial (CAJ)').trim(),
+            postulanteNombre: String(perfil.postulanteNombre || '').trim(),
+            postulanteRut: String(perfil.postulanteRut || '').trim()
+        }
+    };
+}
+
 async function generarInformeJuridico(caso, opciones = {}) {
     const documentosTexto = formatearDocumentosAdjuntos(caso.documentos_probatorios);
     const tipoEscrito = String(opciones.tipoEscrito || '').trim();
@@ -435,9 +609,10 @@ async function generarInformeJuridico(caso, opciones = {}) {
     const escritoBase = String(opciones.escritoBase || '').trim();
     const nombreEscritoBase = String(opciones.nombreEscritoBase || '').trim();
     const normativaVerificada = String(opciones.normativaVerificada || '').trim();
+    const contextoExpediente = construirContextoExpedienteCompletoCAJ(caso, tipoEscrito, documentosTexto, opciones);
 
     const bloqueModeloPrompt = modelo && modelo.texto
-        ? `\nMODELO JURÍDICO PRECONCEBIDO SELECCIONADO (${modelo.tipo || 'Modelo'} - "${modelo.titulo || 'Plantilla'}"):\n"""\n${String(modelo.texto).trim().slice(0, 12000)}\n"""\n`
+        ? `\nMODELO JURÍDICO PRECONCEBIDO SELECCIONADO (${modelo.tipo || 'Modelo'} - "${modelo.titulo || 'Plantilla'}"):\n"""\n${String(modelo.texto).trim().slice(0, 10000)}\n"""\n`
         : '';
 
     const bloqueEscritoBasePrompt = escritoBase
@@ -452,79 +627,52 @@ async function generarInformeJuridico(caso, opciones = {}) {
 
 Tu misión es emitir un DICTAMEN FORENSE DE ESTRATEGIA Y VIABILIDAD estructurado rigurosamente en las siguientes 3 Fases de la técnica procesal chilena:
 
+REGLAS CRÍTICAS DE PRECISIÓN:
+- Si existe un Ebook o expediente judicial en SECCION A, léelo como fuente principal del estado real de la causa (RIT, RUC, domicilios acreditados, medidas cautelares y última resolución vigente, verificando si una demanda fue acogida a tramitación o declarada no ha lugar).
+- Jamás confundas competencias ni atribuyas delitos penales (injurias, calumnias, amenazas, desacato) al Código Civil.
+- En prueba disponible, considera únicamente los documentos de SECCION B (Prueba Documental Curada) y los folios concretos del Ebook; nunca ofrezcas archivos excluidos ni borradores internos.
+
 ======================================================================
 FASE 1: FICHA DE COMPARECENCIA E INDIVIDUALIZACIÓN PROCESAL
 (Art. 254 N° 2 y 3 CPC / Art. 57 Ley 19.968 / Art. 446 Código del Trabajo)
 ======================================================================
-Extrae exhaustivamente todos los datos de los incumbentes (del relato, de los documentos adjuntos y, si existe, del escrito base o demanda contraria), precisando la calidad procesal de nuestro usuario CAJ (Demandante/Solicitante o Demandado/Requerido según el tipo de actuación):
-1. PARTE DEMANDANTE / SOLICITANTE:
-   - Nombre completo:
-   - RUT:
-   - Profesión u oficio:
-   - Domicilio completo y Comuna:
-   - Contacto (teléfono y correo):
-2. PARTE DEMANDADA / REQUERIDA:
-   - Nombre o Razón Social:
-   - RUT:
-   - Representante legal (si es persona jurídica) y RUT:
-   - Domicilio para notificaciones y Comuna:
-3. HIJOS / CARGAS / BENEFICIARIOS VINCULADOS:
-   - Nombres, RUTs, edades y situación de dependencia.
+Extrae exhaustivamente todos los datos reales verificables (Tribunal, RIT, RUC, Carátula, calidad procesal de nuestro patrocinado CAJ, domicilios exactos y partes):
+1. PARTE DEMANDANTE / DENUNCIANTE / SOLICITANTE:
+2. PARTE DEMANDADA / DENUNCIADA / REQUERIDA:
+3. HIJOS / CARGAS / BENEFICIARIOS VINCULADOS (si existen):
 
 ======================================================================
-FASE 2: RECONSTRUCCIÓN CRONOLÓGICA Y CORRELACIÓN FÁCTICA
+FASE 2: RECONSTRUCCIÓN CRONOLÓGICA Y ESTADO PROCESAL REAL
 ======================================================================
-Cruza el relato del usuario con la evidencia de los documentos (y con los hechos afirmados en la demanda contraria, si se acompañó) y construye una línea de tiempo ordenada:
-- Hito 1: Origen de la relación jurídica (Fecha y lugar de inicio de relación laboral, matrimonio o nacimiento).
-- Hito 2: Desarrollo fáctico y acuerdos previos.
-- Hito 3: Hecho detonante, incumplimiento o notificación de demanda contraria.
-- Hito 4: Consecuencias, perjuicio económico actual o puntos controvertidos a defender.
+Cruza el relato con los folios del Ebook y la prueba curada en línea de tiempo ordenada, destacando hitos procesales, resoluciones vigentes, medidas cautelares y eventuales riesgos (como remisión al Ministerio Público o apercibimientos).
 
 ======================================================================
 FASE 3: DICTAMEN EN DERECHO Y HOJA DE RUTA PARA EL POSTULANTE
 ======================================================================
-1. CALIFICACIÓN JURÍDICA DE LA ACTUACIÓN:
-   - Tipo exacto de escrito o defensa (demanda, contestación, excepciones, réplica, incidente) y Tribunal Competente con jurisdicción territorial (y RIT/RUC si consta).
-2. MARCO LEGAL APLICABLE (SIN INVENTAR ARTÍCULOS):
-   - Cita únicamente normas y artículos vigentes ciertos de la legislación chilena (y prioritariamente los entregados en NORMATIVA VIGENTE VERIFICADA si está presente). Si falta verificar un artículo específico, indica explícitamente "[VERIFICAR ARTÍCULO EN LEYCHILE]".
-3. TRÁMITES PREVIOS, PLAZOS Y CONTROVERSIA DE DEMANDA BASE:
-   - Si existe demanda contraria: analiza sus pretensiones, plazos de contestación, excepciones dilatorias o perentorias oponibles y hechos que deben negarse expresamente.
-   - Si es acción inicial de Familia: verifica exigencia de acta de Mediación Frustrada previa.
-   - Si es acción inicial Laboral: verifica reclamo en Inspección del Trabajo y caducidad de 60 días hábiles.
-4. MEDIDAS CAUTELARES O PROVISORIAS:
-   - Peticiones previas, accesorias o de rebaja/alzamiento según corresponda.
-5. CHECK-LIST DE PRUEBA FALTANTE:
-   - Lista concreta de documentos que el usuario todavía debe aportar para asegurar el juicio.`;
+1. CALIFICACIÓN JURÍDICA Y PROCEDENCIA ACTUAL DE LA ACTUACIÓN SOLICITADA.
+2. MARCO LEGAL APLICABLE (SOLO NORMAS CHILENAS VIGENTES REALES; SI FALTA VERIFICAR UN ARTÍCULO, INDICA "[VERIFICAR ARTÍCULO EN LEYCHILE]").
+3. ANÁLISIS DE PRETENSIONES CONTRARIAS, DEFENSAS Y EXCEPCIONES.
+4. MEDIDAS CAUTELARES O PROVISORIAS.
+5. CHECK-LIST DE PRUEBA CURADA Y PRUEBA FALTANTE.`;
 
-    const promptUsuario = `ANTECEDENTES DEL EXPEDIENTE REGISTRADOS EN BD:
-RUT Titular: ${caso.rut_titular || caso.usuario_rut || 'S/R'}
-Actuación solicitada: ${tipoEscrito || 'Determinar según antecedentes'}
-Materia referencial: ${caso.materia || 'Determinar según documentos'}
-Tribunal referencial: ${caso.tribunal || caso.datos_causa?.tribunal || 'Determinar según documentos'}
-Usuario informado (nuestro patrocinado CAJ): ${caso.usuario_nombre || caso.usuario?.nombre || 'No informado'} (RUT: ${caso.usuario_rut || caso.usuario?.rut || 'S/R'})
-Domicilio informado: ${caso.usuario?.domicilio || 'No informado'} (${caso.usuario?.comuna || ''})
-Contraparte informada: ${caso.contraparte_nombre || caso.contraparte?.nombre || 'No informada'}
-Relato manual y de WhatsApp:
-${Array.isArray(caso.hechos) ? caso.hechos.join('. ') : (caso.hechos || caso.relato_hechos || 'Sin relato manual')}
-
-EVIDENCIA Y DOCUMENTACIÓN ADJUNTA (FUENTE PRINCIPAL DE DATOS):
-${documentosTexto}
+    const promptUsuario = `${contextoExpediente}
 ${bloqueEscritoBasePrompt}${bloqueModeloPrompt}${bloqueNormativaPrompt}
-Emite el dictamen forense completo con las Fases 1, 2 y 3.`;
+Emite el dictamen forense completo con las Fases 1, 2 y 3 en texto limpio sin asteriscos ni Markdown.`;
 
     try {
         const response = await axios.post('https://openrouter.ai/api/v1/chat/completions', {
-            model: MODELO,
+            model: obtenerModeloRedaccionCAJ(),
             messages: [
                 { role: 'system', content: promptSistema },
                 { role: 'user', content: promptUsuario }
             ],
-            temperature: 0.1
+            temperature: 0.1,
+            max_tokens: Number(process.env.MAX_TOKENS_INFORME) || 3200
         }, {
             headers: obtenerHeadersOpenRouter()
         });
 
-        return response.data.choices[0].message.content.trim();
+        return limpiarTextoForenseCAJ(response.data.choices[0].message.content);
     } catch (error) {
         const detalle = error.response ? JSON.stringify(error.response.data) : error.message;
         throw new Error(`Error al generar dictamen forense: ${detalle}`);
@@ -599,51 +747,50 @@ async function llamarOpenRouterJsonCAJ(messages, maxTokens = 2400, temperature =
     }
 }
 
-function construirContextoExpedienteCompletoCAJ(caso, tipoEscritoSolicitado, documentosTexto) {
+function construirContextoExpedienteCompletoCAJ(caso, tipoEscritoSolicitado, documentosTexto, opciones = {}) {
+    const u = extraerDatosExpedienteUnificadosCAJ(caso, opciones);
     const relatoHechos = Array.isArray(caso.hechos)
         ? caso.hechos.join('\n')
         : String(caso.hechos || caso.relato_hechos || 'Sin relato manual registrado');
+    const instruccionesAsesor = String(opciones.instruccionesAsesor || '').trim();
 
-    const nombreUsuario = caso.usuario_nombre || caso.usuario?.nombre || 'No informado';
-    const rutUsuario = caso.rut_titular || caso.usuario_rut || caso.usuario?.rut || 'No informado';
-    const domicilioUsuario = caso.usuario_domicilio || caso.usuario?.domicilio || 'No informado';
-    const comunaUsuario = caso.usuario_comuna || caso.usuario?.comuna || '';
-    const profesionUsuario = caso.usuario_profesion || caso.usuario?.profesion || 'No informada';
-    const correoUsuario = caso.usuario_correo || caso.usuario?.correo || 'No informado';
-    const telefonoUsuario = caso.usuario_telefono || caso.usuario?.telefono || caso.telefono || 'No informado';
-
-    const nombreContraparte = caso.contraparte_nombre || caso.contraparte?.nombre || 'No informada en ficha inicial';
-    const rutContraparte = caso.contraparte_rut || caso.contraparte?.rut || 'No informado en ficha inicial';
-    const domicilioContraparte = caso.contraparte_domicilio || caso.contraparte?.domicilio || 'No informado en ficha inicial';
-
-    const tribunal = caso.tribunal || caso.datos_causa?.tribunal || 'Determinar según antecedentes';
-    const rit = caso.rit || caso.datos_causa?.rit || 'No informado en ficha inicial';
-    const ruc = caso.ruc || caso.datos_causa?.ruc || 'No informado en ficha inicial';
-    const rol = caso.rol || caso.datos_causa?.rol || 'No informado en ficha inicial';
-    const caratula = caso.caratula || caso.datos_causa?.caratula || 'No informada en ficha inicial';
+    const bloqueAbogado = u.abogado.nombre
+        ? `ABOGADO PATROCINANTE / CENTRO CAJ (USAR LITERALMENTE EN COMPARECENCIA, PATROCINIO Y FIRMA):
+- Abogado Patrocinante: ${u.abogado.nombre}
+- RUT Abogado: ${u.abogado.rut || 'No informado'}
+- Centro / Domicilio: ${u.abogado.centro}${u.abogado.domicilio ? ` — ${u.abogado.domicilio}` : ''}
+- Correo notificaciones: ${u.abogado.correo || 'No informado'}
+- Teléfono: ${u.abogado.telefono || 'No informado'}${u.abogado.postulanteNombre ? `\n- Postulante / Apoderado delegado: ${u.abogado.postulanteNombre}${u.abogado.postulanteRut ? ` (RUT ${u.abogado.postulanteRut})` : ''}` : ''}`
+        : `ABOGADO PATROCINANTE / CENTRO CAJ:
+- Centro: ${u.abogado.centro}
+- Datos individuales del abogado patrocinante aún no configurados en el panel.`;
 
     return `TIPO DE ESCRITO SOLICITADO POR EL ASESOR (MANDA SOBRE CUALQUIER ADJUNTO): ${tipoEscritoSolicitado || 'Determinar según antecedentes'}
 MATERIA: ${caso.materia || 'Determinar según antecedentes'}
-TRIBUNAL: ${tribunal}
-RIT: ${rit} | RUC: ${ruc} | ROL: ${rol}
-CARÁTULA: ${caratula}
+TRIBUNAL: ${u.tribunal}
+RIT: ${u.rit} | RUC: ${u.ruc}${u.rol ? ` | ROL: ${u.rol}` : ''}
+CARÁTULA: ${u.caratula}
+CALIDAD PROCESAL DEL PATROCINADO: ${u.calidadProcesal}
+ESTADO PROCESAL: ${u.estadoProcesal}${u.fechaAudiencia ? ` | PRÓXIMA AUDIENCIA: ${u.fechaAudiencia}` : ''}${u.ultimaResolucionEbook ? `\nÚLTIMA RESOLUCIÓN DETECTADA EN EBOOK: ${u.ultimaResolucionEbook}` : ''}
+
+${bloqueAbogado}
 
 PATROCINADO CAJ (NUESTRO REPRESENTADO):
-- Nombre: ${nombreUsuario}
-- RUT: ${rutUsuario}
-- Profesión u oficio: ${profesionUsuario}
-- Domicilio: ${domicilioUsuario}${comunaUsuario ? `, ${comunaUsuario}` : ''}
-- Teléfono: ${telefonoUsuario} | Correo: ${correoUsuario}
+- Nombre: ${u.nombreUsuario}
+- RUT: ${u.rutUsuario}
+- Nacionalidad / Estado civil / Profesión: ${u.nacionalidadUsuario} | ${u.estadoCivilUsuario} | ${u.profesionUsuario}
+- Domicilio: ${u.domicilioUsuario}${u.comunaUsuario ? `, ${u.comunaUsuario}` : ''}
+- Teléfono: ${u.telefonoUsuario} | Correo: ${u.correoUsuario}
 
-CONTRAPARTE (VERIFICAR Y COMPLETAR CON DOCUMENTOS ADJUNTOS Y DICTAMEN):
-- Nombre: ${nombreContraparte}
-- RUT: ${rutContraparte}
-- Domicilio: ${domicilioContraparte}
+CONTRAPARTE (VERIFICAR Y COMPLETAR CON EBOOK Y DOCUMENTOS ADJUNTOS):
+- Nombre: ${u.nombreContraparte}
+- RUT: ${u.rutContraparte}
+- Domicilio: ${u.domicilioContraparte}
 
 RELATO DE HECHOS DEL USUARIO / ENTREVISTA:
-${relatoHechos}
+${relatoHechos}${u.consultaJuridica ? `\n\nCONSULTA JURÍDICA REGISTRADA:\n${u.consultaJuridica}` : ''}${u.observacionesEntrevista ? `\n\nOBSERVACIONES DE ENTREVISTA:\n${u.observacionesEntrevista}` : ''}${instruccionesAsesor ? `\n\nINSTRUCCIONES ESPECÍFICAS DEL ASESOR PARA ESTE ESCRITO:\n${instruccionesAsesor}` : ''}
 
-DOCUMENTOS PROBATORIOS ADJUNTOS AL EXPEDIENTE:
+ANTECEDENTES DOCUMENTALES SEPARADOS POR ROL:
 ${documentosTexto}`;
 }
 
@@ -670,22 +817,34 @@ async function extraerMapaProcesalVerificadoCAJ({
 Tu única tarea es auditar todos los antecedentes del expediente y devolver un objeto JSON estricto con la ficha procesal verificada para redactar un escrito coherente y sin contradicciones.
 
 REGLAS CRÍTICAS DE INTEGRIDAD:
-1. NATURALEZA DEL ESCRITO: Respeta estrictamente el tipo de escrito solicitado por el asesor. Si hay minutas, resoluciones o demandas contrarias adjuntas, jamás cambies el tipo de escrito solicitado ni mezcles formatos.
-2. CERO CAMPOS "DESCONOCIDO" SI EL DATO EXISTE: Busca activamente nombres completos, RUT, domicilios, RIT, RUC, Tribunal, fechas y montos dentro de TODOS los documentos adjuntos, el escrito contrario y el dictamen previo antes de declarar un dato faltante.
-3. CERO ALUCINACIONES: Si un dato efectivamente no figura en ninguna fuente, colócalo como "[POR COMPLETAR: descripción breve]" y regístralo en el arreglo "alertas_faltantes".
-4. IDENTIDAD Y ROL PROCESAL: Determina con precisión quién es nuestro representado CAJ y cuál es su rol procesal exacto (Demandante/Solicitante o Demandado/Requerido) en la actuación solicitada.
-5. PRUEBA DOCUMENTAL LIMPIA: Separa con claridad número de folio, fecha y descripción de cada documento; nunca pegues textos ni fechas entre sí.
+1. NATURALEZA DEL ESCRITO Y ESTADO PROCESAL REAL: Respeta estrictamente el tipo de escrito solicitado y verifica en SECCION A (Ebook / Expediente) cuál es la última resolución vigente (ej. si una presentación contraria fue declarada "no ha lugar", si hay audiencia fijada o medidas cautelares vigentes).
+2. CERO CAMPOS VACÍOS SI EL DATO EXISTE: Extrae RIT, RUC, Tribunal, Carátula, domicilios exactos (revisando la comuna real en el Ebook), RUTs, fechas y folios reales antes de declarar un dato faltante.
+3. CERO ALUCINACIONES: Si un dato efectivamente no figura en ninguna fuente, colócalo como "[POR COMPLETAR: descripción breve]" y regístralo en "alertas_faltantes".
+4. PRUEBA ESTRICTAMENTE CURADA: En "prueba_documental" incluye ÚNICAMENTE los documentos listados en SECCION B (Prueba Documental Curada) o folios específicos del Ebook pertinentes a la defensa. Queda PROHIBIDO incluir archivos de SECCION C (borradores internos, minutas previas o capturas WhatsApp sin curar).
+5. ABOGADO PATROCINANTE CAJ: Copia literalmente los datos entregados en ABOGADO PATROCINANTE / CENTRO CAJ si están informados.
 
 Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
 {
   "naturaleza_escrito": "",
   "calidad_procesal_patrocinado": "",
+  "estado_procesal_actual": "",
+  "ultima_resolucion_vigente": "",
   "tribunal": "",
   "rit": "",
   "ruc": "",
   "rol": "",
   "materia": "",
   "caratula": "",
+  "abogado_patrocinante": {
+    "nombre": "",
+    "rut": "",
+    "domicilio": "",
+    "correo": "",
+    "telefono": "",
+    "centro": "",
+    "postulante_nombre": "",
+    "postulante_rut": ""
+  },
   "patrocinado": {
     "nombre": "",
     "rut": "",
@@ -739,7 +898,7 @@ Construye el JSON de Mapa Procesal Verificado para el escrito: "${tipoEscritoSol
             { role: 'system', content: promptSistema },
             { role: 'user', content: promptUsuario }
         ],
-        2400,
+        2800,
         0.05
     );
 }
@@ -890,23 +1049,24 @@ ${String(modelo.texto).trim().slice(0, 12000)}
 Tu misión es redactar un ESCRITO JUDICIAL ÍNTEGRO, COHERENTE, AUTOCONTENIDO y listo para ingresar en la Oficina Judicial Virtual (OJV) del Poder Judicial chileno.
 
 REGLAS ABSOLUTAS DE COHERENCIA Y RACIONALIZACIÓN JURÍDICA:
-1. UNIDAD Y NATURALEZA DEL ESCRITO:
+1. UNIDAD Y COHERENCIA CON EL ESTADO PROCESAL REAL:
    - Redacta UNA SOLA PIEZA PROCESAL coherente de principio a fin, correspondiente exactamente a: "${tipoEscritoSolicitado || 'Escrito judicial según antecedentes'}".
-   - JAMÁS mezcles dos escritos distintos (por ejemplo, nunca combines una Minuta de Audiencia con una Contestación o Demanda salvo que se pida expresamente).
-2. FUENTE DE VERDAD ÚNICA (MAPA PROCESAL VERIFICADO):
-   - Respeta estrictamente la identidad, RUT, domicilios, Tribunal, RIT/RUC y rol procesal del MAPA PROCESAL VERIFICADO.
-   - NUNCA escribas "DESCONOCIDO" si el nombre o dato existe en el expediente, los adjuntos o el dictamen. Si un dato genuinamente no existe en ninguna fuente, usa "[POR COMPLETAR: descripción]".
-3. RAZONAMIENTO JURÍDICO COMPLETO (NO RESUMIR NI RECORTAR):
-   - Exposición de hechos cronológica, circunstanciada, en prosa forense clara y persuasiva, conectando cada hecho relevante con la prueba documental del expediente.
-   - Si existe escrito contrario o demanda base, hazte cargo ordenadamente de cada pretensión, monto y afirmación contraria, negando lo improcedente y fundando nuestra tesis jurídica.
-   - Fundamentos de derecho sustantivos y procesales bien desarrollados, aplicando la normativa vigente al caso concreto (sin inventar números de ley ni artículos).
-   - Petitorio líquido, exacto y congruente con el cuerpo del escrito y con la suma.
-   - Otrosíes completos y coherentes con la suma (documentos con glosa formal limpia, privilegio de pobreza Ley N° 17.995, patrocinio y poder art. 6 Ley N° 18.120, forma de notificación si procede).
-4. PRESENTACIÓN LIMPIA Y ESTRUCTURADA:
-   - Entrega única y exclusivamente el texto del escrito desde la carátula/suma hasta el último otrosí (sin saludos, sin notas del asistente ni comentarios finales).
-   - NO uses asteriscos (** o *), almohadillas (#), guiones bajos (__) ni bloques de código.
+   - Respeta estrictamente la realidad procesal acreditada en el Ebook y en la última resolución vigente (por ejemplo, si una demanda contraria fue declarada "no ha lugar", si solo sigue vigente una denuncia policial o si se ordenó minuta de prueba).
+   - JAMÁS mezcles dos escritos distintos ni combines formatos incompatibles.
+2. FUENTE DE VERDAD ÚNICA (MAPA PROCESAL VERIFICADO Y ABOGADO CAJ):
+   - Respeta estrictamente RIT, RUC, Tribunal, Carátula, domicilios exactos (incluyendo comuna real), RUTs y rol procesal del MAPA PROCESAL VERIFICADO.
+   - Usa los datos del ABOGADO PATROCINANTE / CENTRO CAJ en la comparecencia, patrocinio y firma si fueron informados. Solo usa "[POR COMPLETAR: descripción]" cuando el dato realmente no exista en ninguna fuente.
+3. RIGOR NORMATIVO CHILENO (CERO ALUCINACIONES):
+   - Cita exclusivamente normativa chilena vigente y pertinente a la competencia del tribunal.
+   - JAMÁS atribuyas delitos penales (como injurias, calumnias, amenazas o desacato) al Código Civil ni plantees acciones ajenas a la competencia del tribunal de la causa.
+4. PRUEBA ESTRICTAMENTE CURADA (PROHIBIDO METER BASURA DOCUMENTAL):
+   - En el otrosí de documentos o tabla de prueba, ofrece ÚNICAMENTE los documentos autorizados en SECCION B (Prueba Documental Curada) o folios precisos del Ebook relevantes para la defensa.
+   - QUEDA ESTRICTAMENTE PROHIBIDO listar archivos de SECCION C, capturas crudas "WhatsApp_..." con glosa S/G, borradores internos, minutas previas o el Ebook completo como medio de prueba.
+5. RAZONAMIENTO JURÍDICO COMPLETO Y PRESENTACIÓN LIMPIA:
+   - Exposición de hechos cronológica, circunstanciada y fundada en los antecedentes reales; controversia ordenada de la denuncia o demanda contraria; fundamentos de derecho sólidos; petitorio líquido y congruente con la suma y otrosíes.
+   - Entrega únicamente el texto del escrito desde la carátula/suma hasta el último otrosí, sin notas del asistente, sin asteriscos (** o *), sin almohadillas (#) ni bloques de código.
    - Usa MAYÚSCULAS sostenidas para encabezados principales (EN LO PRINCIPAL, PRIMER OTROSÍ, S.J.L., I. LOS HECHOS, II. EL DERECHO, POR TANTO, RUEGO A US.).
-   - Si el tipo de escrito es una Minuta o requiere un cuadro de prueba documental o tabla de gastos, presenta ese cuadro únicamente como tabla limpia con barras verticales (| Columna 1 | Columna 2 |) sin pegar fechas ni folios.`;
+   - Si el escrito incluye una tabla de prueba o gastos, preséntala únicamente como tabla limpia con barras verticales (| Columna 1 | Columna 2 |).`;
 
     const promptUsuario = `MAPA PROCESAL VERIFICADO (FUENTE DE VERDAD DE IDENTIDADES, ROLES Y HECHOS):
 ${JSON.stringify(fichaVerificada || {}, null, 2)}
@@ -956,7 +1116,8 @@ async function confeccionarEscritoDual(caso, tipoEscritoSolicitado, informePrevi
     const contextoExpediente = construirContextoExpedienteCompletoCAJ(
         caso,
         tipoEscritoSolicitado,
-        documentosTexto
+        documentosTexto,
+        opciones
     );
 
     let fichaVerificada = null;

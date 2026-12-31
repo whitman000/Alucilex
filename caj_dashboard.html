@@ -1843,55 +1843,230 @@ body > header small {
         }
     }
 
-function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
+const CLAVE_PERFIL_ABOGADO_CAJ = 'alucilex_perfil_abogado_caj_v1';
+
+    function obtenerPerfilAbogadoCAJ() {
+        const leer = (id) => String(document.getElementById(id)?.value || '').trim();
+        const desdeFormulario = {
+            nombre: leer('abogNombre'),
+            rut: leer('abogRut'),
+            centro: leer('abogCentro'),
+            domicilio: leer('abogDomicilio'),
+            correo: leer('abogCorreo'),
+            telefono: leer('abogTelefono'),
+            postulanteNombre: leer('abogPostulanteNombre'),
+            postulanteRut: leer('abogPostulanteRut')
+        };
+
+        const tieneDatosFormulario = Object.values(desdeFormulario).some(Boolean);
+        if (tieneDatosFormulario) {
+            return desdeFormulario;
+        }
+
+        try {
+            const guardado = localStorage.getItem(CLAVE_PERFIL_ABOGADO_CAJ);
+            if (guardado) {
+                const parsed = JSON.parse(guardado);
+                if (parsed && typeof parsed === 'object') {
+                    return parsed;
+                }
+            }
+        } catch (_) {}
+
+        return desdeFormulario;
+    }
+
+    function cargarPerfilAbogadoEnFormularioCAJ() {
+        try {
+            const guardado = localStorage.getItem(CLAVE_PERFIL_ABOGADO_CAJ);
+            if (!guardado) return;
+            const p = JSON.parse(guardado);
+            if (!p || typeof p !== 'object') return;
+            const asignar = (id, val) => {
+                const el = document.getElementById(id);
+                if (el && val) el.value = String(val);
+            };
+            asignar('abogNombre', p.nombre);
+            asignar('abogRut', p.rut);
+            asignar('abogCentro', p.centro);
+            asignar('abogDomicilio', p.domicilio);
+            asignar('abogCorreo', p.correo);
+            asignar('abogTelefono', p.telefono);
+            asignar('abogPostulanteNombre', p.postulanteNombre);
+            asignar('abogPostulanteRut', p.postulanteRut);
+        } catch (_) {}
+    }
+
+    function guardarPerfilAbogadoCAJ() {
+        const perfil = obtenerPerfilAbogadoCAJ();
+        const estado = document.getElementById('estadoPerfilAbogadoCAJ');
+        try {
+            localStorage.setItem(CLAVE_PERFIL_ABOGADO_CAJ, JSON.stringify(perfil));
+            if (estado) {
+                estado.style.color = '#047857';
+                estado.textContent = '✅ Perfil de Abogado Patrocinante guardado para todos los expedientes.';
+            }
+        } catch (err) {
+            if (estado) {
+                estado.style.color = '#b91c1c';
+                estado.textContent = '❌ No se pudo guardar en el navegador: ' + err.message;
+            }
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', cargarPerfilAbogadoEnFormularioCAJ);
+    } else {
+        cargarPerfilAbogadoEnFormularioCAJ();
+    }
+
+    function inferirEstadoCuraduriaAdjuntoCAJ(d) {
+        const nombre = String(d?.nombre_archivo || d?.nombreArchivo || d?.nombre || '').trim();
+        const glosa = String(d?.glosa_para_otrosi || d?.glosaOtrosi || '').trim();
+        let rol = String(d?.rol_documental || '').trim();
+
+        if (!['expediente_ebook', 'prueba_documental', 'borrador_interno'].includes(rol)) {
+            if (d?.es_ebook || /ebook|carpeta[_\s-]?judicial|expediente[_\s-]?completo/i.test(nombre)) {
+                rol = 'expediente_ebook';
+            } else if (/\b(minuta|borrador|plantilla|modelo|escrito_?caj|contestacion_?borrador)\b/i.test(nombre)) {
+                rol = 'borrador_interno';
+            } else {
+                rol = 'prueba_documental';
+            }
+        }
+
+        const esWhatsappSinCurar =
+            rol === 'prueba_documental' &&
+            typeof d?.incluir_en_prueba !== 'boolean' &&
+            /^whatsapp_/i.test(nombre) &&
+            (!glosa || glosa === 'S/G') &&
+            String(d?.estado_analisis || '').toLowerCase() !== 'analizado';
+
+        const incluirEnPrueba = rol === 'prueba_documental'
+            ? (typeof d?.incluir_en_prueba === 'boolean' ? d.incluir_en_prueba : !esWhatsappSinCurar)
+            : false;
+
+        return { rol, incluirEnPrueba, esWhatsappSinCurar };
+    }
+
+    function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
         const resumenCont = document.getElementById('resumenAntecedentesGestionCAJ');
         if (!resumenCont) return;
 
         const lista = Array.isArray(adjuntos) ? adjuntos : [];
         if (lista.length === 0) {
-            resumenCont.innerHTML = 'Sin documentos probatorios cargados aún en este expediente. Puedes adjuntar PDFs, Word (.docx) o fotos en la pestaña <strong>📎 Documentos</strong>.';
+            resumenCont.innerHTML = 'Sin documentos cargados aún en este expediente. Sube el Ebook del tribunal y cura tus pruebas en la pestaña <strong>📎 2. Expediente y Prueba</strong>.';
             return;
         }
 
-        let totalWhatsApp = 0;
-        let totalDashboard = 0;
-        let totalPdfListos = 0;
+        const ebooks = [];
+        const pruebas = [];
+        let excluidos = 0;
 
-        const itemsHtml = lista.map((adj, idx) => {
+        lista.forEach((adj, idx) => {
             let d = adj;
             if (typeof adj === 'string' && adj.startsWith('{')) {
                 try { d = JSON.parse(adj); } catch (_) {}
             }
-            const origen = String(d?.origen || (d?.id_whatsapp ? 'whatsapp' : 'dashboard')).toLowerCase();
-            if (origen === 'whatsapp') totalWhatsApp++;
-            else totalDashboard++;
-
-            if (d?.storage_path_pdf || String(d?.mime_type || d?.tipo_documento || '').toLowerCase() === 'application/pdf') {
-                totalPdfListos++;
-            }
-
+            const cur = inferirEstadoCuraduriaAdjuntoCAJ(d);
             const nombre = escaparHtmlAdjuntoCAJ(d?.nombre_archivo || d?.nombreArchivo || d?.nombre || `Documento #${idx + 1}`);
             const tipo = escaparHtmlAdjuntoCAJ(d?.tipo_documento || d?.tipo || 'Documento');
-            const badgeOrigen = origen === 'whatsapp' ? '📱 WhatsApp' : '💻 Dashboard';
-            return `<li style="margin-bottom: 3px;"><strong>#${idx + 1} [${badgeOrigen}]</strong> ${nombre} <em>(${tipo})</em></li>`;
-        }).join('');
+
+            if (cur.rol === 'expediente_ebook') {
+                const rit = d?.datos_causa_detectados?.rit ? ` · RIT ${escaparHtmlAdjuntoCAJ(d.datos_causa_detectados.rit)}` : '';
+                ebooks.push(`<li style="margin-bottom: 3px;"><strong>📘 Ebook:</strong> ${nombre}${rit}</li>`);
+            } else if (cur.incluirEnPrueba) {
+                pruebas.push(`<li style="margin-bottom: 3px;"><strong>✅ Prueba #${pruebas.length + 1}:</strong> ${nombre} <em>(${tipo})</em></li>`);
+            } else {
+                excluidos += 1;
+            }
+        });
 
         resumenCont.innerHTML = `
             <div style="margin-bottom: 6px;">
-                <strong>${lista.length} documento(s) integrado(s):</strong> ${totalWhatsApp} desde WhatsApp · ${totalDashboard} desde Dashboard · ${totalPdfListos} disponible(s) en PDF.
+                <strong>Resumen activo para la IA:</strong> 📘 ${ebooks.length} Ebook(s) del Tribunal · ✅ ${pruebas.length} Prueba(s) curada(s) para Otrosí · 🚫 ${excluidos} Excluido(s) / Borrador(es).
             </div>
-            <ul style="margin: 0; padding-left: 18px; color: #14532d;">${itemsHtml}</ul>
+            <ul style="margin: 0; padding-left: 18px; color: #14532d;">
+                ${ebooks.join('')}
+                ${pruebas.join('')}
+                ${ebooks.length === 0 && pruebas.length === 0 ? '<li>No hay Ebooks ni pruebas activas seleccionadas. Revisa la pestaña 2.</li>' : ''}
+            </ul>
         `;
     }
 
-    // RENDERIZAR ADJUNTOS CON GLOSA, ORIGEN Y CONVERSIÓN A PDF
+    async function actualizarCuraduriaAdjuntoCAJ(idCaso, idx, origenCambio = 'boton') {
+        if (!idCaso || Number.isNaN(Number(idx))) return;
+        const selectRol = document.getElementById(`rolAdjCAJ_${idx}`);
+        const chkPrueba = document.getElementById(`chkPruebaAdjCAJ_${idx}`);
+        const inputGlosa = document.getElementById(`glosaAdjCAJ_${idx}`);
+        const estadoEl = document.getElementById(`estadoCuraduriaAdjCAJ_${idx}`);
+
+        const rol = selectRol ? String(selectRol.value || 'prueba_documental') : 'prueba_documental';
+        let incluir = chkPrueba ? Boolean(chkPrueba.checked) : false;
+
+        if (rol !== 'prueba_documental') {
+            incluir = false;
+            if (chkPrueba) {
+                chkPrueba.checked = false;
+                chkPrueba.disabled = true;
+            }
+        } else {
+            if (chkPrueba) {
+                chkPrueba.disabled = false;
+                if (origenCambio === 'rol') {
+                    chkPrueba.checked = true;
+                    incluir = true;
+                }
+            }
+        }
+
+        const glosa = inputGlosa ? String(inputGlosa.value || '').trim() : '';
+
+        if (estadoEl) {
+            estadoEl.style.color = '#1d4ed8';
+            estadoEl.textContent = 'Guardando...';
+        }
+
+        try {
+            const res = await fetch(`${API_BASE}/casos/${encodeURIComponent(idCaso)}/adjuntos/${idx}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    rol_documental: rol,
+                    incluir_en_prueba: incluir,
+                    glosa_para_otrosi: glosa
+                })
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.ok) {
+                throw new Error(data.error || 'No se pudo guardar la curaduría.');
+            }
+
+            if (casoActivoData && Array.isArray(casoActivoData.documentos_probatorios) && casoActivoData.documentos_probatorios[idx] !== undefined) {
+                casoActivoData.documentos_probatorios[idx] = data.documento;
+                renderizarAdjuntos(casoActivoData.documentos_probatorios, casoActivoId);
+                const estadoActualizado = document.getElementById(`estadoCuraduriaAdjCAJ_${idx}`);
+                if (estadoActualizado) {
+                    estadoActualizado.style.color = '#047857';
+                    estadoActualizado.textContent = '✅ Curaduría guardada';
+                }
+            }
+        } catch (err) {
+            if (estadoEl) {
+                estadoEl.style.color = '#b91c1c';
+                estadoEl.textContent = '❌ ' + (err.message || 'Error');
+            }
+        }
+    }
+
     function renderizarAdjuntos(adjuntos, idCaso) {
         actualizarResumenAntecedentesGestionCAJ(adjuntos);
 
         const cont = document.getElementById('listaAdjuntos') || document.getElementById('lista-adjuntos');
         if (!cont) return;
         if (!adjuntos || adjuntos.length === 0) {
-            cont.innerHTML = '<div style="color: #94a3b8; font-size: 0.85rem; padding: 8px;">No hay documentos probatorios adjuntos en esta causa.</div>';
+            cont.innerHTML = '<div style="color: #94a3b8; font-size: 0.85rem; padding: 8px;">No hay documentos cargados en esta causa.</div>';
             return;
         }
         const idCasoSeguro = String(idCaso || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -1900,55 +2075,103 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
             if (typeof adj === 'string' && adj.startsWith('{')) {
                 try { d = JSON.parse(adj); } catch (e) {}
             }
+            const cur = inferirEstadoCuraduriaAdjuntoCAJ(d);
             const nombre = escaparHtmlAdjuntoCAJ(d.nombre_archivo || d.nombreArchivo || d.nombre || d.filename || ('Documento #' + (idx + 1)));
-            const glosa = escaparHtmlAdjuntoCAJ(d.resumen_probatorio || d.glosa_para_otrosi || d.glosaOtrosi || d.resumen || '');
-            const tipo = escaparHtmlAdjuntoCAJ(d.tipo_documento || d.tipo || 'Documento Probatorio');
+            const resumen = escaparHtmlAdjuntoCAJ(d.resumen_probatorio || d.resumen || '');
+            const glosaEditable = escaparHtmlAdjuntoCAJ(d.glosa_para_otrosi || d.glosaOtrosi || '');
+            const tipo = escaparHtmlAdjuntoCAJ(d.tipo_documento || d.tipo || 'Documento');
             const origen = String(d.origen || (d.id_whatsapp ? 'whatsapp' : 'dashboard')).toLowerCase();
             const badgeOrigen = origen === 'whatsapp'
                 ? '<span style="background: #dcfce7; color: #166534; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600;">📱 WhatsApp</span>'
                 : '<span style="background: #e0f2fe; color: #075985; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600;">💻 Dashboard</span>';
 
+            const badgeRol = cur.rol === 'expediente_ebook'
+                ? '<span style="background: #dbeafe; color: #1e40af; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">📘 Ebook Tribunal</span>'
+                : (cur.rol === 'borrador_interno'
+                    ? '<span style="background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">📝 Borrador Interno (Excluido)</span>'
+                    : (cur.incluirEnPrueba
+                        ? '<span style="background: #dcfce7; color: #166534; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">✅ En Otrosí de Prueba</span>'
+                        : '<span style="background: #fef3c7; color: #92400e; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">🚫 Excluido de Prueba</span>'));
+
             const tienePdfConvertido = Boolean(d && d.convertido_a_pdf && d.storage_path_pdf);
             const badgePdf = tienePdfConvertido
-                ? '<span style="background: #fef3c7; color: #92400e; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600;">PDF listo OJV</span>'
+                ? '<span style="background: #fef3c7; color: #92400e; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600;">PDF OJV</span>'
                 : '';
+
+            const bordeTarjeta = cur.rol === 'expediente_ebook'
+                ? '#93c5fd'
+                : (cur.incluirEnPrueba ? '#86efac' : '#cbd5e1');
 
             const tieneArchivo = Boolean(d && (d.storage_path || d.storage_path_pdf || d.storage_path_optimizado));
             const botonesArchivo = idCaso
                 ? (tieneArchivo
                     ? `
-                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, false)" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Ver documento original">👁️ Ver</button>
-                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true)" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Descargar archivo original">⬇️ Original</button>
-                        ${tienePdfConvertido ? `<button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true, 'pdf')" style="background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem; font-weight: 600;" title="Descargar versión convertida a PDF para OJV">📄 PDF</button>` : ''}
+                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, false)" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.78rem;" title="Ver documento original">👁️ Ver</button>
+                        <button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true)" style="background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.78rem;" title="Descargar archivo original">⬇️ Original</button>
+                        ${tienePdfConvertido ? `<button type="button" onclick="abrirAdjuntoCAJ('${idCasoSeguro}', ${idx}, true, 'pdf')" style="background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.78rem; font-weight: 600;" title="Descargar versión convertida a PDF para OJV">📄 PDF</button>` : ''}
                       `
-                    : `<span style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #64748b; border-radius: 6px; padding: 5px 8px; font-size: 0.75rem;" title="Registro antiguo sin archivo guardado en Storage">Solo glosa</span>`)
+                    : `<span style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #64748b; border-radius: 6px; padding: 5px 8px; font-size: 0.74rem;" title="Registro antiguo sin archivo guardado en Storage">Solo glosa</span>`)
                 : '';
+
+            const dc = d.datos_causa_detectados && typeof d.datos_causa_detectados === 'object' ? d.datos_causa_detectados : null;
+            const bandaEbook = dc && (dc.rit || dc.ruc || dc.ultima_resolucion)
+                ? `<div style="font-size: 0.78rem; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 6px 8px; margin-top: 6px;">
+                        ${dc.rit ? `<strong>RIT:</strong> ${escaparHtmlAdjuntoCAJ(dc.rit)} ` : ''}
+                        ${dc.ruc ? `· <strong>RUC:</strong> ${escaparHtmlAdjuntoCAJ(dc.ruc)} ` : ''}
+                        ${dc.etapa ? `· <strong>Etapa:</strong> ${escaparHtmlAdjuntoCAJ(dc.etapa)} ` : ''}
+                        ${dc.ultima_resolucion ? `<div style="margin-top:3px;"><strong>Última resolución:</strong> ${escaparHtmlAdjuntoCAJ(dc.ultima_resolucion)}</div>` : ''}
+                   </div>`
+                : '';
+
             return `
-                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
-                    <div style="min-width: 0; flex: 1;">
-                        <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 4px; flex-wrap: wrap;">
-                            <span style="background: #059669; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 700;">Doc #${idx + 1}</span>
-                            ${badgeOrigen}
-                            <span style="font-weight: 600; color: #0f172a; font-size: 0.9rem; word-break: break-word;">${nombre}</span>
-                            <span style="background: #e2e8f0; color: #475569; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem;">${tipo}</span>
-                            ${badgePdf}
+                <div style="background: #ffffff; border: 1px solid ${bordeTarjeta}; border-radius: 8px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap;">
+                        <div style="min-width: 0; flex: 1;">
+                            <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 4px; flex-wrap: wrap;">
+                                <span style="background: #0f172a; color: white; padding: 2px 7px; border-radius: 4px; font-size: 0.74rem; font-weight: 700;">#${idx + 1}</span>
+                                ${badgeRol}
+                                ${badgeOrigen}
+                                <span style="font-weight: 600; color: #0f172a; font-size: 0.88rem; word-break: break-word;">${nombre}</span>
+                                <span style="background: #e2e8f0; color: #475569; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem;">${tipo}</span>
+                                ${badgePdf}
+                            </div>
+                            ${resumen ? `<div style="font-size: 0.81rem; color: #475569; margin-top: 4px; line-height: 1.4;">${resumen}</div>` : ''}
+                            ${bandaEbook}
                         </div>
-                        ${glosa ? `<div style="font-size: 0.83rem; color: #475569; margin-top: 4px; line-height: 1.4;">📄 <em>${glosa}</em></div>` : ''}
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; flex-shrink: 0;">
+                            ${botonesArchivo}
+                            ${idCaso ? `<button type="button" onclick="eliminarAdjunto('${idCasoSeguro}', ${idx})" style="background: #fee2e2; border: 1px solid #fecaca; color: #dc2626; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.78rem;" title="Eliminar documento">🗑️</button>` : ''}
+                        </div>
                     </div>
-                    <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; flex-shrink: 0;">
-                        ${botonesArchivo}
-                        ${idCaso ? `<button type="button" onclick="eliminarAdjunto('${idCasoSeguro}', ${idx})" style="background: #fee2e2; border: 1px solid #fecaca; color: #dc2626; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 0.8rem;" title="Eliminar documento">🗑️</button>` : ''}
-                    </div>
+                    ${idCaso ? `
+                    <div style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed #cbd5e1; display: flex; flex-direction: column; gap: 6px;">
+                        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                            <select id="rolAdjCAJ_${idx}" onchange="actualizarCuraduriaAdjuntoCAJ('${idCasoSeguro}', ${idx}, 'rol')" style="padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.78rem; background: #f8fafc;">
+                                <option value="expediente_ebook" ${cur.rol === 'expediente_ebook' ? 'selected' : ''}>📘 Ebook / Expediente del Tribunal</option>
+                                <option value="prueba_documental" ${cur.rol === 'prueba_documental' ? 'selected' : ''}>📎 Medio de Prueba Documental</option>
+                                <option value="borrador_interno" ${cur.rol === 'borrador_interno' ? 'selected' : ''}>📝 Borrador / Minuta Interna (No prueba)</option>
+                            </select>
+                            <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.79rem; font-weight: 600; color: #0f172a; margin: 0; cursor: pointer;">
+                                <input type="checkbox" id="chkPruebaAdjCAJ_${idx}" ${cur.incluirEnPrueba ? 'checked' : ''} ${cur.rol !== 'prueba_documental' ? 'disabled' : ''} onchange="actualizarCuraduriaAdjuntoCAJ('${idCasoSeguro}', ${idx}, 'check')" style="width: auto; margin: 0;">
+                                Incluir en Otrosí de Prueba
+                            </label>
+                            <span id="estadoCuraduriaAdjCAJ_${idx}" style="font-size: 0.76rem; color: #64748b;"></span>
+                        </div>
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                            <input type="text" id="glosaAdjCAJ_${idx}" value="${glosaEditable}" placeholder="Glosa judicial limpia para el Otrosí de Documentos..." style="flex: 1; min-width: 220px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.79rem; margin: 0;">
+                            <button type="button" onclick="actualizarCuraduriaAdjuntoCAJ('${idCasoSeguro}', ${idx}, 'glosa')" style="background: #f1f5f9; border: 1px solid #cbd5e1; color: #0f172a; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 0.77rem; font-weight: 600;">💾 Guardar glosa</button>
+                        </div>
+                    </div>` : ''}
                 </div>
             `;
         }).join('');
     }
 
-    // SUBIR Y ANALIZAR UNO O MÚLTIPLES DOCUMENTOS CON IA
     async function subirYAnalizarDocumento() {
         if (!casoActivoId) return alert('Seleccione una causa primero.');
         const fileInput = document.getElementById('archivoAdjunto');
         const notaInput = document.getElementById('notaContextoAdjunto');
+        const rolSelect = document.getElementById('rolCargaAdjuntoCAJ');
         const estado = document.getElementById('estadoSubidaAdjuntosCAJ');
         const archivos = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
 
@@ -1962,6 +2185,10 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
         if (notaContexto) {
             formData.append('notaContexto', notaContexto);
         }
+        const rolDocumental = rolSelect ? String(rolSelect.value || '').trim() : '';
+        if (rolDocumental) {
+            formData.append('rolDocumental', rolDocumental);
+        }
 
         const btn = document.getElementById('btnSubirAdjuntosCAJ') || document.querySelector('.box-upload button');
         if (btn) {
@@ -1970,7 +2197,7 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
         }
         if (estado) {
             estado.style.color = '#1d4ed8';
-            estado.textContent = `Subiendo ${archivos.length} archivo(s), convirtiendo imágenes a PDF y extrayendo datos...`;
+            estado.textContent = `Subiendo ${archivos.length} archivo(s), clasificando rol documental y extrayendo datos...`;
         }
 
         try {
@@ -1987,7 +2214,10 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
                 const avisoErrores = Array.isArray(data.errores) && data.errores.length > 0
                     ? ` (${data.errores.length} con error)`
                     : '';
-                const resumenMsg = `✅ ${data.totalProcesados} documento(s) procesado(s)${convertidos > 0 ? `, ${convertidos} convertido(s) a PDF` : ''}${avisoErrores}.`;
+                const avisoAuto = data.datosCausaAutocompletados && (data.datosCausaAutocompletados.rit || data.datosCausaAutocompletados.ruc)
+                    ? ` · Ficha autocompletada desde Ebook (${[data.datosCausaAutocompletados.rit, data.datosCausaAutocompletados.ruc].filter(Boolean).join(' / ')})`
+                    : '';
+                const resumenMsg = `✅ ${data.totalProcesados} documento(s) procesado(s)${convertidos > 0 ? `, ${convertidos} convertido(s) a PDF` : ''}${avisoAuto}${avisoErrores}.`;
 
                 if (estado) {
                     estado.style.color = '#047857';
@@ -1995,6 +2225,7 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
                 }
                 fileInput.value = '';
                 if (notaInput) notaInput.value = '';
+                if (rolSelect) rolSelect.value = '';
                 await cargarCasos();
             } else {
                 if (estado) {
@@ -2011,11 +2242,16 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
             alert('Error: ' + e.message);
         } finally {
             if (btn) {
-                btn.textContent = '🔍 Subir, Convertir a PDF y Analizar con IA';
+                btn.textContent = '🔍 Subir, Clasificar y Analizar con IA';
                 btn.disabled = false;
             }
         }
     }
+
+    window.guardarPerfilAbogadoCAJ = guardarPerfilAbogadoCAJ;
+    window.obtenerPerfilAbogadoCAJ = obtenerPerfilAbogadoCAJ;
+    window.cargarPerfilAbogadoEnFormularioCAJ = cargarPerfilAbogadoEnFormularioCAJ;
+    window.actualizarCuraduriaAdjuntoCAJ = actualizarCuraduriaAdjuntoCAJ;
 
     // ELIMINAR CAUSA
     async function eliminarCausa(id, event) {
@@ -2030,6 +2266,8 @@ function actualizarResumenAntecedentesGestionCAJ(adjuntos) {
                     document.getElementById('panelExpediente').style.display = 'none';
                     document.getElementById('panelAdjuntos').style.display = 'none';
                     document.getElementById('panelGeneracion').style.display = 'none';
+                    const panelBib = document.getElementById('panelBibliotecaModelos');
+                    if (panelBib) panelBib.style.display = 'none';
                 }
                 cargarCasos();
             } else {
@@ -3157,8 +3395,10 @@ ventanaDoc = window.open(docCreado.webViewLink, '_blank');
         const tipo = String(document.getElementById('tipoEscrito')?.value || '').trim();
         const modeloId = String(document.getElementById('selectModeloCAJ')?.value || '').trim();
         const escritoBaseTexto = String(document.getElementById('escritoBaseTextoCAJ')?.value || '').trim();
+        const instruccionesAsesor = String(document.getElementById('instruccionesAsesorCAJ')?.value || '').trim();
         const inputArchivoBase = document.getElementById('archivoEscritoBaseCAJ');
         const archivoBase = inputArchivoBase && inputArchivoBase.files ? inputArchivoBase.files[0] : null;
+        const perfilAbogado = typeof obtenerPerfilAbogadoCAJ === 'function' ? obtenerPerfilAbogadoCAJ() : null;
 
         try {
             const formData = new FormData();
@@ -3168,6 +3408,12 @@ ventanaDoc = window.open(docCreado.webViewLink, '_blank');
             }
             if (escritoBaseTexto) {
                 formData.append('escritoBaseTexto', escritoBaseTexto);
+            }
+            if (instruccionesAsesor) {
+                formData.append('instruccionesAsesor', instruccionesAsesor);
+            }
+            if (perfilAbogado && Object.values(perfilAbogado).some(Boolean)) {
+                formData.append('perfilAbogado', JSON.stringify(perfilAbogado));
             }
             if (archivoBase) {
                 formData.append('archivoEscritoBase', archivoBase);
@@ -3688,7 +3934,6 @@ ventanaDoc = window.open(docCreado.webViewLink, '_blank');
     fondo.appendChild(caja);
     document.body.appendChild(fondo);
   }
-
   // CAJ_PANEL_ASESORES_V2
   async function cargarPostulantes() {
     const lista = document.getElementById('lista-postulantes-tabla');
@@ -3983,96 +4228,38 @@ ventanaDoc = window.open(docCreado.webViewLink, '_blank');
         if (preparado) return;
 
         const panel = document.getElementById('panelExpediente');
+        const seccionFicha = document.getElementById('alxSeccionFichaUnificada');
         const adjuntos = document.getElementById('panelAdjuntos');
         const gestion = document.getElementById('panelGeneracion');
 
-        if (!panel || !adjuntos || !gestion) return;
+        if (!panel || !seccionFicha || !adjuntos || !gestion) return;
 
-        const tituloPersonal = Array.from(panel.querySelectorAll('h3'))
-            .find(el => el.textContent.includes('Antecedentes personales'));
+        let navegacion = document.getElementById('alxPestanas');
+        if (!navegacion) {
+            navegacion = document.createElement('nav');
+            navegacion.id = 'alxPestanas';
+            navegacion.setAttribute('aria-label', 'Secciones del expediente');
 
-        const tituloJuridico = Array.from(panel.querySelectorAll('h3'))
-            .find(el => el.textContent.includes('Antecedentes jurídicos'));
+            const pestanas = [
+                ['ficha', '📋 1. Ficha y Causa'],
+                ['documentos', '📎 2. Expediente y Prueba'],
+                ['gestion', '⚖️ 3. Redacción Forense'],
+                ['biblioteca', '📚 4. Biblioteca de Modelos']
+            ];
 
-        const botonGuardar = panel.querySelector(
-            'button[onclick="guardarCambiosCausa()"]'
-        );
+            for (const [clave, etiqueta] of pestanas) {
+                const boton = document.createElement('button');
+                boton.type = 'button';
+                boton.dataset.pestana = clave;
+                boton.textContent = etiqueta;
+                boton.addEventListener('click', function () {
+                    activarPestanaCAJ(clave);
+                });
+                navegacion.appendChild(boton);
+            }
 
-        if (
-            !tituloPersonal ||
-            !tituloJuridico ||
-            !botonGuardar ||
-            tituloPersonal.parentElement !== panel ||
-            tituloJuridico.parentElement !== panel
-        ) {
-            console.error('ALUCILEX: estructura de fichas no compatible');
-            return;
+            panel.insertBefore(navegacion, seccionFicha);
         }
-
-        const elementos = Array.from(panel.children);
-        const indicePersonal = elementos.indexOf(tituloPersonal);
-        const indiceJuridico = elementos.indexOf(tituloJuridico);
-
-        if (
-            indicePersonal < 0 ||
-            indiceJuridico <= indicePersonal ||
-            elementos.indexOf(botonGuardar) <= indiceJuridico
-        ) {
-            console.error('ALUCILEX: orden de las fichas no reconocido');
-            return;
-        }
-
-        const navegacion = document.createElement('nav');
-        navegacion.id = 'alxPestanas';
-        navegacion.setAttribute('aria-label', 'Secciones del expediente');
-
-        const pestañas = [
-            ['personal', '👤 Datos personales'],
-            ['juridica', '⚖️ Antecedentes jurídicos'],
-            ['documentos', '📎 Documentos'],
-            ['gestion', '📑 Gestión jurídica']
-        ];
-
-        for (const [clave, etiqueta] of pestañas) {
-            const boton = document.createElement('button');
-            boton.type = 'button';
-            boton.dataset.pestana = clave;
-            boton.textContent = etiqueta;
-            boton.addEventListener('click', function () {
-                activarPestanaCAJ(clave);
-            });
-            navegacion.appendChild(boton);
-        }
-
-        const seccionPersonal = document.createElement('section');
-        seccionPersonal.id = 'alxSeccionPersonal';
-        seccionPersonal.className = 'alxSeccionFicha';
-
-        const seccionJuridica = document.createElement('section');
-        seccionJuridica.id = 'alxSeccionJuridica';
-        seccionJuridica.className = 'alxSeccionFicha';
-
-        const pieGuardar = document.createElement('div');
-        pieGuardar.id = 'alxGuardarFicha';
-
-        const personales = elementos.slice(indicePersonal, indiceJuridico);
-        const juridicos = elementos.slice(indiceJuridico);
-
-        for (const elemento of personales) {
-            seccionPersonal.appendChild(elemento);
-        }
-
-        for (const elemento of juridicos) {
-            if (elemento === botonGuardar) continue;
-            seccionJuridica.appendChild(elemento);
-        }
-
-        pieGuardar.appendChild(botonGuardar);
-
-        panel.appendChild(navegacion);
-        panel.appendChild(seccionPersonal);
-        panel.appendChild(seccionJuridica);
-        panel.appendChild(pieGuardar);
 
         preparado = true;
     }
@@ -4082,29 +4269,29 @@ ventanaDoc = window.open(docCreado.webViewLink, '_blank');
 
         if (!preparado) return;
 
-        const personal = document.getElementById('alxSeccionPersonal');
-        const juridica = document.getElementById('alxSeccionJuridica');
+        const clave = (nombre === 'personal' || nombre === 'juridica' || !nombre)
+            ? 'ficha'
+            : nombre;
+
+        const ficha = document.getElementById('alxSeccionFichaUnificada');
         const adjuntos = document.getElementById('panelAdjuntos');
         const gestion = document.getElementById('panelGeneracion');
+        const biblioteca = document.getElementById('panelBibliotecaModelos');
         const guardar = document.getElementById('alxGuardarFicha');
 
-        personal.style.display = nombre === 'personal' ? '' : 'none';
-        juridica.style.display = nombre === 'juridica' ? '' : 'none';
-        adjuntos.style.display = nombre === 'documentos' ? 'block' : 'none';
-        gestion.style.display = nombre === 'gestion' ? 'block' : 'none';
-
-        guardar.style.display =
-            nombre === 'personal' || nombre === 'juridica'
-                ? ''
-                : 'none';
+        if (ficha) ficha.style.display = clave === 'ficha' ? '' : 'none';
+        if (guardar) guardar.style.display = clave === 'ficha' ? '' : 'none';
+        if (adjuntos) adjuntos.style.display = clave === 'documentos' ? 'block' : 'none';
+        if (gestion) gestion.style.display = clave === 'gestion' ? 'block' : 'none';
+        if (biblioteca) biblioteca.style.display = clave === 'biblioteca' ? 'block' : 'none';
 
         document.querySelectorAll('#alxPestanas button').forEach(boton => {
-            const activa = boton.dataset.pestana === nombre;
+            const activa = boton.dataset.pestana === clave;
             boton.classList.toggle('activa', activa);
             boton.setAttribute('aria-pressed', String(activa));
         });
 
-        if (nombre === 'gestion' && typeof window.cargarBibliotecaModelosCAJ === 'function') {
+        if ((clave === 'gestion' || clave === 'biblioteca') && typeof window.cargarBibliotecaModelosCAJ === 'function') {
             window.cargarBibliotecaModelosCAJ(false);
         }
     };

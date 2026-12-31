@@ -670,7 +670,98 @@ app.post('/api/caj/caso', protegerCreacionCasoCAJ, async (req, res) => {
     }
 });
 
-// 3. Procesar caso: genera Matriz Forense y Escrito OJV con modelo preconcebido y escrito base opcional
+function construirMuestraTextoMemoriaCAJ(texto, limiteTotal) {
+    const limpio = String(texto || '')
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+
+    if (limpio.length <= limiteTotal) {
+        return limpio;
+    }
+
+    const inicioLen = Math.floor(limiteTotal * 0.45);
+    const medioLen = Math.floor(limiteTotal * 0.15);
+    const finalLen = limiteTotal - inicioLen - medioLen;
+    const inicio = limpio.slice(0, inicioLen);
+    const puntoMedio = Math.max(inicioLen, Math.floor((limpio.length - medioLen) / 2));
+    const medio = limpio.slice(puntoMedio, puntoMedio + medioLen);
+    const cierre = limpio.slice(limpio.length - finalLen);
+
+    return `${inicio}\n\n[SEGMENTO INTERMEDIO OMITIDO EN MUESTRA]\n\n${medio}\n\n[ULTIMOS FOLIOS Y RESOLUCIONES MAS RECIENTES]\n\n${cierre}`;
+}
+
+async function hidratarDocumentosEnMemoriaCAJ(documentosOriginales) {
+    if (!Array.isArray(documentosOriginales) || documentosOriginales.length === 0) {
+        return [];
+    }
+
+    let ebooksLeidos = 0;
+    let pruebasLeidas = 0;
+    const resultado = [];
+
+    for (const raw of documentosOriginales) {
+        let d = raw;
+        if (typeof raw === 'string' && raw.startsWith('{')) {
+            try { d = JSON.parse(raw); } catch (_) { d = {}; }
+        }
+        const copia = d && typeof d === 'object' ? { ...d } : {};
+        const nombre = String(copia.nombre_archivo || copia.nombreArchivo || copia.nombre || '').trim();
+        const storagePath = String(copia.storage_path || '').trim();
+        const textoActual = String(copia.texto_extraido || copia.textoExtraido || '').trim();
+
+        let rol = String(copia.rol_documental || '').trim();
+        if (!['expediente_ebook', 'prueba_documental', 'borrador_interno'].includes(rol)) {
+            if (copia.es_ebook || /ebook|carpeta[_\s-]?judicial|expediente[_\s-]?completo/i.test(nombre)) {
+                rol = 'expediente_ebook';
+            } else if (/\b(minuta|borrador|plantilla|modelo|escrito_?caj|contestacion_?borrador)\b/i.test(nombre)) {
+                rol = 'borrador_interno';
+            } else {
+                rol = 'prueba_documental';
+            }
+        }
+
+        const esPdfODocx =
+            /\.(pdf|docx)$/i.test(nombre) ||
+            /\.(pdf|docx)$/i.test(storagePath) ||
+            String(copia.mime_type || '').toLowerCase() === 'application/pdf' ||
+            String(copia.mime_type || '').toLowerCase().includes('wordprocessingml');
+
+        const debeLeerEbook = rol === 'expediente_ebook' && ebooksLeidos < 2;
+        const debeLeerPrueba =
+            rol === 'prueba_documental' &&
+            copia.incluir_en_prueba !== false &&
+            pruebasLeidas < 8 &&
+            textoActual.length < 200;
+
+        if (storageBucket && storagePath && esPdfODocx && (debeLeerEbook || debeLeerPrueba)) {
+            try {
+                const [buffer] = await storageBucket.file(storagePath).download();
+                const nombreExtraccion = nombre || path.basename(storagePath);
+                const extraccion = await extraerTextoDesdeBuffer(buffer, nombreExtraccion);
+                const textoExtraido = String(extraccion?.texto || '').trim();
+                if (textoExtraido) {
+                    const limite = debeLeerEbook ? 36000 : 6000;
+                    copia.texto_en_memoria = construirMuestraTextoMemoriaCAJ(textoExtraido, limite);
+                    if (debeLeerEbook) {
+                        ebooksLeidos += 1;
+                    } else {
+                        pruebasLeidas += 1;
+                    }
+                }
+            } catch (errLectura) {
+                console.warn(`⚠️ No se pudo hidratar en RAM '${nombre || storagePath}':`, errLectura.message);
+            }
+        }
+
+        resultado.push(copia);
+    }
+
+    return resultado;
+}
+
 app.post('/api/caj/procesar/:id', (req, res, next) => {
     upload.single('archivoEscritoBase')(req, res, (err) => {
         if (err) {
@@ -688,6 +779,20 @@ app.post('/api/caj/procesar/:id', (req, res, next) => {
         const tipoEscrito = String(body.tipoEscrito || '').trim();
         const modeloId = String(body.modeloId || '').trim();
         const escritoBaseManual = String(body.escritoBaseTexto || '').trim();
+        const instruccionesAsesor = String(body.instruccionesAsesor || '').trim();
+
+        let perfilAbogado = null;
+        if (body.perfilAbogado) {
+            if (typeof body.perfilAbogado === 'object') {
+                perfilAbogado = body.perfilAbogado;
+            } else if (typeof body.perfilAbogado === 'string') {
+                try {
+                    perfilAbogado = JSON.parse(body.perfilAbogado);
+                } catch (_) {
+                    perfilAbogado = null;
+                }
+            }
+        }
 
         const docSnap = await dbFirestore.collection('casos_caj').doc(id).get();
         if (!docSnap.exists) {
@@ -742,14 +847,25 @@ app.post('/api/caj/procesar/:id', (req, res, next) => {
                 : extraccionBase.texto;
         }
 
+        const datosCasoBD = docSnap.data();
+        const documentosEnMemoria = await hidratarDocumentosEnMemoriaCAJ(datosCasoBD.documentos_probatorios);
+        const perfilAbogadoFinal = perfilAbogado || datosCasoBD.abogado_patrocinante || null;
+
         const opcionesRedaccion = {
             tipoEscrito,
             modelo: modeloSeleccionado,
             escritoBase: escritoBaseFinal,
-            nombreEscritoBase
+            nombreEscritoBase,
+            instruccionesAsesor,
+            perfilAbogado: perfilAbogadoFinal
         };
 
-        const caso = { id, ...docSnap.data() };
+        const caso = {
+            id,
+            ...datosCasoBD,
+            documentos_probatorios: documentosEnMemoria
+        };
+
         console.log(`⚖️ Ejecutando Matriz Forense para expediente ${id}${modeloSeleccionado ? ` con modelo "${modeloSeleccionado.titulo}"` : ''}...`);
         const informe = await generarInformeJuridico(caso, opcionesRedaccion);
 
@@ -1006,6 +1122,16 @@ app.post('/api/caj/adjuntos/:id', upload.any(), async (req, res) => {
         }
 
         const notaContexto = String(req.body?.notaContexto || '').trim();
+        const rolForzadoRaw = String(req.body?.rolDocumental || '').trim();
+        const rolForzado = ['expediente_ebook', 'prueba_documental', 'borrador_interno'].includes(rolForzadoRaw)
+            ? rolForzadoRaw
+            : '';
+
+        const casoActual = docSnap.data() || {};
+        const fichaJuridicaActual = casoActual.ficha_juridica && typeof casoActual.ficha_juridica === 'object'
+            ? { ...casoActual.ficha_juridica }
+            : {};
+        let datosCausaAutocompletados = null;
         const procesados = [];
         const errores = [];
 
@@ -1050,16 +1176,94 @@ app.post('/api/caj/adjuntos/:id', upload.any(), async (req, res) => {
                     };
                 } catch (errIA) {
                     console.error(`⚠️ Archivo '${archivo.originalname}' guardado en Storage sin análisis IA:`, errIA.message);
-                    registroFinal.tipo_documento = 'Documento Adjunto';
+                    registroFinal.tipo_documento = rolForzado === 'expediente_ebook'
+                        ? 'Ebook / Expediente Judicial'
+                        : (rolForzado === 'borrador_interno' ? 'Borrador / Minuta Interna' : 'Documento Adjunto');
+                    registroFinal.rol_documental = rolForzado || 'prueba_documental';
+                    registroFinal.es_ebook = registroFinal.rol_documental === 'expediente_ebook';
+                    registroFinal.incluir_en_prueba = registroFinal.rol_documental === 'prueba_documental';
                     registroFinal.resumen_probatorio = notaContexto || 'Archivo guardado en Storage (análisis IA pendiente).';
                     registroFinal.glosa_para_otrosi = `Documento "${archivo.originalname}" acompañado por la parte.`;
                     registroFinal.estado_analisis = 'error_analisis';
                 }
 
+                if (rolForzado) {
+                    registroFinal.rol_documental = rolForzado;
+                    registroFinal.es_ebook = rolForzado === 'expediente_ebook';
+                    registroFinal.incluir_en_prueba = rolForzado === 'prueba_documental';
+                }
+
                 await guardarDocumentoEnCaso(id, registroFinal);
+
+                const dc = registroFinal.datos_causa_detectados && typeof registroFinal.datos_causa_detectados === 'object'
+                    ? registroFinal.datos_causa_detectados
+                    : null;
+
+                if (dc && (registroFinal.es_ebook || dc.rit || dc.ruc || dc.tribunal || dc.caratula)) {
+                    const cambiosCausa = {};
+                    let modificoFichaJur = false;
+
+                    if (dc.tribunal && !String(casoActual.tribunal || '').trim()) {
+                        cambiosCausa.tribunal = dc.tribunal;
+                        casoActual.tribunal = dc.tribunal;
+                    }
+                    if (dc.rit) {
+                        if (!String(casoActual.rit || '').trim()) {
+                            cambiosCausa.rit = dc.rit;
+                            casoActual.rit = dc.rit;
+                        }
+                        if (!String(fichaJuridicaActual.numeroCausa || '').trim()) {
+                            fichaJuridicaActual.numeroCausa = dc.rit;
+                            modificoFichaJur = true;
+                        }
+                    }
+                    if (dc.ruc) {
+                        if (!String(casoActual.ruc || '').trim()) {
+                            cambiosCausa.ruc = dc.ruc;
+                            casoActual.ruc = dc.ruc;
+                        }
+                        if (!String(fichaJuridicaActual.ruc || '').trim()) {
+                            fichaJuridicaActual.ruc = dc.ruc;
+                            modificoFichaJur = true;
+                        }
+                    }
+                    if (dc.caratula) {
+                        if (!String(casoActual.caratula || '').trim()) {
+                            cambiosCausa.caratula = dc.caratula;
+                            casoActual.caratula = dc.caratula;
+                        }
+                        if (!String(fichaJuridicaActual.caratula || '').trim()) {
+                            fichaJuridicaActual.caratula = dc.caratula;
+                            modificoFichaJur = true;
+                        }
+                    }
+                    if (dc.etapa && !String(fichaJuridicaActual.estado || '').trim()) {
+                        fichaJuridicaActual.estado = dc.etapa;
+                        modificoFichaJur = true;
+                    }
+
+                    if (modificoFichaJur) {
+                        cambiosCausa.ficha_juridica = fichaJuridicaActual;
+                    }
+
+                    if (Object.keys(cambiosCausa).length > 0) {
+                        await dbFirestore.collection('casos_caj').doc(id).update(cambiosCausa);
+                        datosCausaAutocompletados = {
+                            tribunal: casoActual.tribunal || '',
+                            rit: fichaJuridicaActual.numeroCausa || casoActual.rit || '',
+                            ruc: fichaJuridicaActual.ruc || casoActual.ruc || '',
+                            caratula: fichaJuridicaActual.caratula || casoActual.caratula || '',
+                            estado: fichaJuridicaActual.estado || ''
+                        };
+                    }
+                }
+
                 procesados.push({
                     nombre: archivo.originalname,
                     tipo_documento: registroFinal.tipo_documento,
+                    rol_documental: registroFinal.rol_documental || 'prueba_documental',
+                    es_ebook: Boolean(registroFinal.es_ebook),
+                    incluir_en_prueba: Boolean(registroFinal.incluir_en_prueba),
                     convertido_a_pdf: Boolean(registroFinal.convertido_a_pdf),
                     estado_analisis: registroFinal.estado_analisis
                 });
@@ -1084,11 +1288,97 @@ app.post('/api/caj/adjuntos/:id', upload.any(), async (req, res) => {
             ok: true,
             totalProcesados: procesados.length,
             procesados,
+            datosCausaAutocompletados,
             errores
         });
     } catch (error) {
         console.error('Error al procesar adjunto:', error);
         res.status(500).json({ ok: false, error: error.message });
+    }
+});
+
+app.patch('/api/caj/casos/:id/adjuntos/:index', async (req, res) => {
+    try {
+        if (!req.usuarioFirebase?.uid) {
+            return res.status(401).json({ ok: false, error: 'Autenticacion requerida' });
+        }
+
+        const { puedeAdministrarExpediente } = require('./permisos_expedientes_caj');
+        const { id, index } = req.params;
+        const idx = parseInt(index, 10);
+
+        if (!id || id.includes('/') || Number.isNaN(idx) || idx < 0) {
+            return res.status(400).json({ ok: false, error: 'Parámetros inválidos' });
+        }
+
+        const docRef = dbFirestore.collection('casos_caj').doc(id);
+        const docSnap = await docRef.get();
+        if (!docSnap.exists) {
+            return res.status(404).json({ ok: false, error: 'Expediente no disponible' });
+        }
+
+        const caso = docSnap.data();
+        if (!puedeAdministrarExpediente(caso, req.usuarioFirebase.uid)) {
+            return res.status(404).json({ ok: false, error: 'Expediente no disponible' });
+        }
+
+        const lista = Array.isArray(caso.documentos_probatorios)
+            ? [...caso.documentos_probatorios]
+            : [];
+
+        if (idx >= lista.length) {
+            return res.status(404).json({ ok: false, error: 'Documento no encontrado en el expediente' });
+        }
+
+        let actual = lista[idx];
+        if (typeof actual === 'string' && actual.startsWith('{')) {
+            try { actual = JSON.parse(actual); } catch (_) { actual = {}; }
+        }
+        const actualizado = actual && typeof actual === 'object' ? { ...actual } : {};
+        const body = req.body || {};
+
+        if (typeof body.rol_documental === 'string') {
+            const rol = body.rol_documental.trim();
+            if (['expediente_ebook', 'prueba_documental', 'borrador_interno'].includes(rol)) {
+                actualizado.rol_documental = rol;
+                actualizado.es_ebook = rol === 'expediente_ebook';
+                if (rol !== 'prueba_documental') {
+                    actualizado.incluir_en_prueba = false;
+                } else if (typeof body.incluir_en_prueba !== 'boolean') {
+                    actualizado.incluir_en_prueba = true;
+                }
+            }
+        }
+
+        if (typeof body.incluir_en_prueba === 'boolean') {
+            const rolEfectivo = actualizado.rol_documental || 'prueba_documental';
+            actualizado.incluir_en_prueba = rolEfectivo === 'prueba_documental' ? body.incluir_en_prueba : false;
+        }
+
+        if (typeof body.glosa_para_otrosi === 'string') {
+            actualizado.glosa_para_otrosi = body.glosa_para_otrosi.trim().slice(0, 1000);
+        }
+
+        if (typeof body.nota_asesor === 'string') {
+            actualizado.nota_asesor = body.nota_asesor.trim().slice(0, 600);
+        }
+
+        actualizado.revision_asesor = 'revisado';
+        actualizado.clasificacion_confirmada = true;
+        lista[idx] = actualizado;
+
+        await docRef.update({
+            documentos_probatorios: lista
+        });
+
+        return res.json({
+            ok: true,
+            index: idx,
+            documento: actualizado
+        });
+    } catch (error) {
+        console.error('❌ Error al actualizar curaduría de adjunto:', error.message);
+        return res.status(500).json({ ok: false, error: 'No fue posible actualizar la curaduría del documento.' });
     }
 });
 
