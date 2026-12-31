@@ -2348,7 +2348,12 @@ ${parrafosHtml}
                 }
             }
 
-            ventanaDoc = window.open(docCreado.webViewLink, '_blank', 'noopener,noreferrer');
+ventanaDoc = window.open(docCreado.webViewLink, '_blank');
+            if (ventanaDoc) {
+                try {
+                    ventanaDoc.opener = null;
+                } catch (_) {}
+            }
 
             const resRegistro = await fetch(`${API_BASE}/casos/${encodeURIComponent(casoActivoId)}/google-docs`, {
                 method: 'POST',
@@ -2373,12 +2378,10 @@ ${parrafosHtml}
             if (estado) {
                 const cuentaTexto = sesionDrive.correo ? ` en ${sesionDrive.correo}` : '';
                 estado.style.color = '#047857';
-                estado.textContent = `✅ Escrito guardado${cuentaTexto} (carpeta "Escritos Alucilex CAJ").`;
-            }
-
-            if (!ventanaDoc) {
-                window.location.assign(urlFinal);
-            }
+                estado.textContent = ventanaDoc
+                    ? `✅ Escrito guardado${cuentaTexto} (carpeta "Escritos Alucilex CAJ") y abierto en una nueva pestaña.`
+                    : `✅ Escrito guardado${cuentaTexto} (carpeta "Escritos Alucilex CAJ"). El navegador bloqueó la pestaña emergente; ábrelo desde el enlace de Google Docs.`;
+            }            
         } catch (e) {
             if (ventanaDoc && !ventanaDoc.closed) {
                 ventanaDoc.close();
